@@ -1,0 +1,24 @@
+{
+  "name": "@sutrana/mcp",
+  "version": "0.1.0",
+  "description": "MCP server exposing Sutrana memory tools",
+  "type": "module",
+  "bin": {
+    "sutrana-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@sutrana/memory": "0.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.1",
+    "typescript": "^5.8.3"
+  },
+  "license": "MIT"
+}

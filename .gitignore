@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Swift / Xcode
+apps/mac/.build/
+apps/mac/DerivedData/
+*.xcuserstate
+xcuserdata/
+apps/mac/Sutrana.app/
+
+# Local data (never commit)
+*.db
+*.db-wal
+*.db-shm
+screenshots/
+audio/

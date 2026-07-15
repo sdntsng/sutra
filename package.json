@@ -1,0 +1,19 @@
+{
+  "name": "sutrana",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Mac-native ambient memory + MCP server",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @sutrana/memory && npm run build -w @sutrana/mcp",
+    "mcp": "npm run start -w @sutrana/mcp",
+    "typecheck": "npm run typecheck -w @sutrana/memory && npm run typecheck -w @sutrana/mcp",
+    "test": "npm test -w @sutrana/memory"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
