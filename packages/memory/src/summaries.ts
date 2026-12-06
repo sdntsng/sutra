@@ -1,118 +1,79 @@
 import type Database from "better-sqlite3";
+import { getTimeline } from "./search.js";
+import { formatDuration, formatLocal, localDayBounds, localDayKey } from "./time.js";
 import type { DaySummary } from "./types.js";
 
-function dayKeyFromUnix(ts: number): string {
-  return new Date(ts * 1000).toISOString().slice(0, 10);
+function parseApps(raw: unknown): string[] {
+  try {
+    const parsed = JSON.parse(String(raw || "[]"));
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
 }
 
-function dayBounds(day: string): { start: number; end: number } {
-  const start = Date.parse(`${day}T00:00:00.000Z`) / 1000;
-  return { start, end: start + 86400 };
-}
-
-export function listDaySummaries(
-  db: Database.Database,
-  limit = 30
-): DaySummary[] {
-  const rows = db
-    .prepare(
-      `
-      SELECT * FROM day_summaries
-      ORDER BY day DESC
-      LIMIT ?
-    `
-    )
-    .all(limit) as Array<Record<string, unknown>>;
-
-  return rows.map((row) => ({
+function mapSummary(row: Record<string, unknown>): DaySummary {
+  return {
     day: String(row.day),
     summary_text: String(row.summary_text),
     event_count: Number(row.event_count),
-    apps: (() => {
-      try {
-        const parsed = JSON.parse(String(row.apps_json || "[]"));
-        return Array.isArray(parsed) ? parsed.map(String) : [];
-      } catch {
-        return [];
-      }
-    })(),
+    apps: parseApps(row.apps_json),
     created_at: Number(row.created_at),
     updated_at: Number(row.updated_at),
-  }));
+  };
 }
 
-export function getDaySummary(
-  db: Database.Database,
-  day: string
-): DaySummary | null {
-  return listDaySummaries(db, 1000).find((s) => s.day === day) ?? null;
+export function listDaySummaries(db: Database.Database, limit = 30): DaySummary[] {
+  const rows = db
+    .prepare(`SELECT * FROM day_summaries ORDER BY day DESC LIMIT ?`)
+    .all(Math.max(1, limit)) as Array<Record<string, unknown>>;
+  return rows.map(mapSummary);
 }
 
-export function buildDaySummary(
-  db: Database.Database,
-  day?: string
-): DaySummary {
-  const target = day ?? dayKeyFromUnix(Date.now() / 1000 - 3600);
-  const { start, end } = dayBounds(target);
+export function getDaySummary(db: Database.Database, day: string): DaySummary | null {
+  const row = db.prepare(`SELECT * FROM day_summaries WHERE day = ?`).get(day) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapSummary(row) : null;
+}
 
-  const stats = db
-    .prepare(
-      `
-      SELECT
-        COUNT(*) AS event_count,
-        COUNT(DISTINCT app_id) AS app_count
-      FROM events
-      WHERE timestamp_start >= ? AND timestamp_start < ?
-    `
-    )
-    .get(start, end) as { event_count: number; app_count: number };
-
-  const apps = db
-    .prepare(
-      `
-      SELECT app_id, COUNT(*) AS cnt
-      FROM events
-      WHERE timestamp_start >= ? AND timestamp_start < ?
-        AND app_id IS NOT NULL
-      GROUP BY app_id
-      ORDER BY cnt DESC
-      LIMIT 12
-    `
-    )
-    .all(start, end) as Array<{ app_id: string; cnt: number }>;
-
-  const titles = db
-    .prepare(
-      `
-      SELECT window_title, COUNT(*) AS cnt
-      FROM events
-      WHERE timestamp_start >= ? AND timestamp_start < ?
-        AND window_title IS NOT NULL AND length(window_title) > 2
-      GROUP BY window_title
-      ORDER BY cnt DESC
-      LIMIT 8
-    `
-    )
-    .all(start, end) as Array<{ window_title: string; cnt: number }>;
-
-  const appNames = apps.map((a) => a.app_id);
-  const topApps = apps
-    .map((a) => `${a.app_id.split(".").pop()} (${a.cnt})`)
-    .join(", ");
-  const topTitles = titles.map((t) => t.window_title).join("; ");
-
-  const summaryText =
-    stats.event_count === 0
-      ? `No captured activity on ${target}.`
-      : [
-          `${target}: ${stats.event_count} memory events across ${stats.app_count} apps.`,
-          topApps ? `Top apps: ${topApps}.` : "",
-          topTitles ? `Notable windows: ${topTitles}.` : "",
-        ]
-          .filter(Boolean)
-          .join(" ");
-
+/** Build (or rebuild) the summary for one local calendar day. Defaults to today. */
+export function buildDaySummary(db: Database.Database, day?: string): DaySummary {
+  const target = day ?? localDayKey(Date.now() / 1000);
+  const { start, end } = localDayBounds(target);
+  const bucket = getTimeline(db, start, end, "day")[0];
   const now = Date.now() / 1000;
+
+  let summaryText = `No captured activity on ${target}.`;
+  let apps: string[] = [];
+  let eventCount = 0;
+
+  if (bucket && bucket.event_count > 0) {
+    const span = db
+      .prepare(
+        `SELECT MIN(timestamp_start) AS first_ts, MAX(timestamp_end) AS last_ts
+         FROM events WHERE timestamp_start >= ? AND timestamp_start < ?`
+      )
+      .get(start, end) as { first_ts: number; last_ts: number };
+    eventCount = bucket.event_count;
+    apps = bucket.apps.filter((a) => a.app_id !== "unknown").map((a) => a.app_id);
+    const topApps = bucket.apps
+      .slice(0, 8)
+      .map((a) => `${a.name} (${formatDuration(a.minutes * 60)})`)
+      .join(", ");
+    summaryText = [
+      `${target}: about ${formatDuration(bucket.active_minutes * 60)} of screen activity ` +
+        `between ${formatLocal(span.first_ts).slice(11)} and ${formatLocal(span.last_ts).slice(11)} ` +
+        `(${eventCount} captures, ${bucket.apps.length} apps).`,
+      topApps ? `Most time in: ${topApps}.` : "",
+      bucket.sample_titles.length
+        ? `Main windows: ${bucket.sample_titles.join("; ")}.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
   db.prepare(
     `
     INSERT INTO day_summaries (day, summary_text, event_count, apps_json, created_at, updated_at)
@@ -123,27 +84,36 @@ export function buildDaySummary(
       apps_json = excluded.apps_json,
       updated_at = excluded.updated_at
   `
-  ).run(target, summaryText, stats.event_count, JSON.stringify(appNames), now, now);
+  ).run(target, summaryText, eventCount, JSON.stringify(apps), now, now);
 
-  return {
-    day: target,
-    summary_text: summaryText,
-    event_count: stats.event_count,
-    apps: appNames,
-    created_at: now,
-    updated_at: now,
-  };
+  return getDaySummary(db, target)!;
 }
 
-export function ensureRecentDaySummaries(
-  db: Database.Database,
-  daysBack = 7
-): DaySummary[] {
+/**
+ * Make sure the last `daysBack` local days have summaries. Past days are only
+ * rebuilt when their event count changed (e.g. retention ran).
+ */
+export function ensureRecentDaySummaries(db: Database.Database, daysBack = 7): DaySummary[] {
   const out: DaySummary[] = [];
-  const now = Date.now();
+  const today = localDayKey(Date.now() / 1000);
+  let cursor = localDayBounds(today).start;
   for (let i = 0; i < daysBack; i++) {
-    const day = new Date(now - i * 86400000).toISOString().slice(0, 10);
-    out.push(buildDaySummary(db, day));
+    const day = localDayKey(cursor + 1);
+    const existing = getDaySummary(db, day);
+    const { start, end } = localDayBounds(day);
+    const count = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM events WHERE timestamp_start >= ? AND timestamp_start < ?`
+        )
+        .get(start, end) as { n: number }
+    ).n;
+    out.push(
+      day !== today && existing && existing.event_count === count
+        ? existing
+        : buildDaySummary(db, day)
+    );
+    cursor = localDayBounds(localDayKey(cursor - 3600)).start;
   }
   return out;
 }

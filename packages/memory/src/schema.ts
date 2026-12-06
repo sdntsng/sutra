@@ -3,10 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+/**
+ * Base schema. The Swift capture agent creates the same tables
+ * (apps/mac/Sources/Sutra/MemoryStore.swift) — keep the two in sync and
+ * bump SCHEMA_VERSION + add a migration on both sides when this changes.
+ */
 export const SCHEMA_SQL = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   timestamp_start REAL NOT NULL,
@@ -49,13 +51,6 @@ CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
   VALUES ('delete', old.rowid, old.id, old.ocr_text, old.window_title, old.url, old.transcript);
 END;
 
-CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE ON events BEGIN
-  INSERT INTO events_fts(events_fts, rowid, id, ocr_text, window_title, url, transcript)
-  VALUES ('delete', old.rowid, old.id, old.ocr_text, old.window_title, old.url, old.transcript);
-  INSERT INTO events_fts(rowid, id, ocr_text, window_title, url, transcript)
-  VALUES (new.rowid, new.id, new.ocr_text, new.window_title, new.url, new.transcript);
-END;
-
 CREATE TABLE IF NOT EXISTS open_tasks (
   id TEXT PRIMARY KEY,
   event_id TEXT,
@@ -68,8 +63,7 @@ CREATE TABLE IF NOT EXISTS open_tasks (
   status TEXT NOT NULL DEFAULT 'open',
   snoozed_until REAL,
   created_at REAL NOT NULL DEFAULT (unixepoch('now')),
-  updated_at REAL NOT NULL DEFAULT (unixepoch('now')),
-  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE SET NULL
+  updated_at REAL NOT NULL DEFAULT (unixepoch('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_open_tasks_status ON open_tasks(status, updated_at DESC);
@@ -79,8 +73,7 @@ CREATE TABLE IF NOT EXISTS embeddings (
   model TEXT NOT NULL,
   dim INTEGER NOT NULL,
   vector BLOB NOT NULL,
-  created_at REAL NOT NULL DEFAULT (unixepoch('now')),
-  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+  created_at REAL NOT NULL DEFAULT (unixepoch('now'))
 );
 
 CREATE TABLE IF NOT EXISTS day_summaries (
@@ -98,8 +91,35 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
+export const SCHEMA_VERSION = 2;
+
+/**
+ * v2: the FTS index is only rewritten when searchable text changes. The
+ * capture agent extends timestamp_end every few seconds while the screen is
+ * unchanged; re-indexing the full OCR text on each of those would be wasteful.
+ */
+const MIGRATION_V2 = `
+DROP TRIGGER IF EXISTS events_au;
+CREATE TRIGGER events_au AFTER UPDATE OF ocr_text, window_title, url, transcript ON events BEGIN
+  INSERT INTO events_fts(events_fts, rowid, id, ocr_text, window_title, url, transcript)
+  VALUES ('delete', old.rowid, old.id, old.ocr_text, old.window_title, old.url, old.transcript);
+  INSERT INTO events_fts(rowid, id, ocr_text, window_title, url, transcript)
+  VALUES (new.rowid, new.id, new.ocr_text, new.window_title, new.url, new.transcript);
+END;
+`;
+
+/**
+ * Where memory lives. `SUTRA_DATA_DIR` wins; otherwise the same folder the
+ * Mac app writes to, or an XDG data dir on other platforms.
+ */
 export function defaultDataDir(): string {
-  return path.join(os.homedir(), "Library", "Application Support", "Sutrana");
+  const override = process.env.SUTRA_DATA_DIR?.trim();
+  if (override) return path.resolve(override);
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Application Support", "Sutra");
+  }
+  const xdg = process.env.XDG_DATA_HOME?.trim();
+  return path.join(xdg || path.join(os.homedir(), ".local", "share"), "sutra");
 }
 
 export function defaultDbPath(): string {
@@ -121,11 +141,36 @@ export function ensureDataDirs(dataDir = defaultDataDir()): {
 }
 
 export function openDatabase(dbPath = defaultDbPath()): Database.Database {
-  const dir = path.dirname(dbPath);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new Database(dbPath);
+  // The Mac app and the MCP server write to the same file from two processes.
+  db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
+  db.pragma("synchronous = NORMAL");
   db.exec(SCHEMA_SQL);
+  migrate(db);
   return db;
+}
+
+function migrate(db: Database.Database): void {
+  const version = Number(db.pragma("user_version", { simple: true }) ?? 0);
+  if (version >= SCHEMA_VERSION) return;
+  db.transaction(() => {
+    if (version < 2) db.exec(MIGRATION_V2);
+    db.pragma(`user_version = ${SCHEMA_VERSION}`);
+  }).immediate();
+}
+
+export function getSetting(db: Database.Database, key: string): string | null {
+  const row = db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as
+    | { value: string }
+    | undefined;
+  return row?.value ?? null;
+}
+
+export function setSetting(db: Database.Database, key: string, value: string): void {
+  db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(key, value);
 }

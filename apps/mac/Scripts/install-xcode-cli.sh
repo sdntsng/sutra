@@ -50,5 +50,5 @@ echo "  sudo xcode-select -s \"$DEV\""
 echo "  sudo xcodebuild -license accept"
 echo "  sudo xcodebuild -runFirstLaunch"
 echo
-echo "Then build Sutrana:"
+echo "Then build Sutra:"
 echo "  cd $(cd "$(dirname "$0")/.." && pwd) && ./Scripts/build-app.sh"

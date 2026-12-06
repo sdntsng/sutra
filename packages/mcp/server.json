@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.sdntsng/sutra",
+  "title": "Sutra",
+  "description": "Search what you saw on your Mac, get an activity timeline, and list open loops. Local-first.",
+  "repository": {
+    "url": "https://github.com/sdntsng/sutra",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "sutra-mcp",
+      "version": "0.2.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SUTRA_DATA_DIR",
+          "description": "Folder holding memory.db. Defaults to the Mac app's folder.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "SUTRA_OLLAMA_URL",
+          "description": "Local Ollama URL for optional semantic search.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,238 +1,142 @@
 #!/usr/bin/env node
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createRequire } from "node:module";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { MemoryEngine } from "@sutrana/memory";
-import { z } from "zod";
+import { MemoryEngine, formatDuration, parseWhen } from "sutra-memory";
+import { createServer } from "./server.js";
 
-const engine = MemoryEngine.default();
+const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 
-function parseDateOrRange(input: string): { start: number; end: number } {
-  const now = Date.now() / 1000;
-  const trimmed = input.trim().toLowerCase();
+const HELP = `sutra-mcp ${version} - MCP server for Sutra ambient memory
 
-  if (trimmed === "today") {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return { start: d.getTime() / 1000, end: now };
-  }
-  if (trimmed === "yesterday") {
-    const end = new Date();
-    end.setHours(0, 0, 0, 0);
-    const start = new Date(end);
-    start.setDate(start.getDate() - 1);
-    return { start: start.getTime() / 1000, end: end.getTime() / 1000 };
-  }
+Usage:
+  sutra-mcp                    Start the MCP server on stdio (what MCP clients run)
+  sutra-mcp status             Show what is in memory and whether capture looks healthy
+  sutra-mcp search <query>     Keyword search from the terminal
+  sutra-mcp timeline [when]    Activity timeline (default: today)
+  sutra-mcp tasks              List open loops
+  sutra-mcp seed-demo          Add two days of synthetic history to try the tools
+  sutra-mcp clear-demo         Remove the synthetic history again
+  sutra-mcp --version | --help
 
-  const rangeMatch = trimmed.match(
-    /^(\d{4}-\d{2}-\d{2})\s*\.\.\s*(\d{4}-\d{2}-\d{2})$/
-  );
-  if (rangeMatch) {
-    const start = Date.parse(`${rangeMatch[1]}T00:00:00`) / 1000;
-    const end = Date.parse(`${rangeMatch[2]}T23:59:59`) / 1000;
-    return { start, end };
-  }
+Environment:
+  SUTRA_DATA_DIR      Folder holding memory.db (default: the Mac app's folder,
+                        ~/Library/Application Support/Sutra)
+  SUTRA_OLLAMA_URL    Ollama base URL for optional semantic search
+                        (default http://127.0.0.1:11434)
+  SUTRA_EMBED_MODEL   Embedding model (default nomic-embed-text)
+`;
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const start = Date.parse(`${trimmed}T00:00:00`) / 1000;
-    return { start, end: start + 86400 };
-  }
-
-  // default: last 24h
-  return { start: now - 86400, end: now };
+async function serve(): Promise<void> {
+  const engine = MemoryEngine.default();
+  const server = createServer(engine, version);
+  const shutdown = () => {
+    try {
+      engine.close();
+    } finally {
+      process.exit(0);
+    }
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  process.stdin.on("close", shutdown);
+  await server.connect(new StdioServerTransport());
 }
 
-const filtersSchema = z
-  .object({
-    time_range: z
-      .object({
-        start: z.number().optional(),
-        end: z.number().optional(),
-      })
-      .optional(),
-    source: z.string().optional(),
-    app: z.string().optional(),
-  })
-  .optional();
-
-const server = new McpServer({
-  name: "sutrana",
-  version: "0.1.0",
-});
-
-server.tool(
-  "search_memory",
-  "Search local Sutrana ambient memory (screen OCR, app context). Prefer this for 'find what I saw/did' questions.",
-  {
-    query: z.string().describe("Natural language or keyword query"),
-    filters: filtersSchema,
-    limit: z.number().int().min(1).max(50).optional(),
-    hybrid: z
-      .boolean()
-      .optional()
-      .describe("If true, try Ollama embeddings hybrid search when available"),
-  },
-  async ({ query, filters, limit, hybrid }) => {
-    if (hybrid) {
-      const result = await engine.searchMemoryHybrid(query, filters, limit ?? 20);
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(
-              { mode: result.mode, hits: result.hits },
-              null,
-              2
-            ),
-          },
-        ],
-      };
+async function cli(command: string, rest: string[]): Promise<number> {
+  const engine = MemoryEngine.default();
+  const print = (line = "") => process.stdout.write(`${line}\n`);
+  try {
+    switch (command) {
+      case "status": {
+        const s = engine.stats();
+        const emb = engine.embeddingStatus();
+        print(`Data dir        ${s.data_dir}`);
+        print(`Database        ${(s.db_size_bytes / 1e6).toFixed(1)} MB, schema v${s.schema_version}`);
+        print(`Captures        ${s.event_count} (${s.events_last_24h} in the last 24h)`);
+        print(`First / last    ${s.first_event_local ?? "-"} / ${s.last_event_local ?? "-"}`);
+        print(`Screenshots     ${s.screenshot_count}`);
+        print(`Open tasks      ${s.open_task_count}`);
+        print(
+          `Capture         ${s.capture_paused == null ? "Mac app has not run against this folder" : s.capture_paused ? "paused" : "on"}`
+        );
+        print(`MCP access      ${s.mcp_enabled ? "on" : "OFF (switched off in the Mac app)"}`);
+        print(
+          `Semantic search ${(await engine.ollamaAvailable()) ? "Ollama reachable" : "Ollama not reachable"}, ` +
+            `${emb.embedded} embedded, ${emb.pending} pending (${emb.model})`
+        );
+        return 0;
+      }
+      case "search": {
+        const query = rest.join(" ").trim();
+        if (!query) {
+          process.stderr.write("Usage: sutra-mcp search <query>\n");
+          return 2;
+        }
+        const hits = engine.searchMemory(query, undefined, 10);
+        if (hits.length === 0) print("No matches.");
+        for (const h of hits) {
+          print(`${h.time_local}  ${h.app_name}  ${h.window_title ?? ""}`);
+          print(`    ${h.excerpt}`);
+        }
+        return 0;
+      }
+      case "timeline": {
+        const range = parseWhen(rest.join(" ").trim() || "today");
+        const buckets = engine.timeline(range.start, range.end, "hour");
+        if (buckets.length === 0) print("No captured activity in that window.");
+        for (const b of buckets) {
+          const apps = b.apps
+            .slice(0, 4)
+            .map((a) => `${a.name} ${formatDuration(a.minutes * 60)}`)
+            .join(", ");
+          print(`${b.label}  ${formatDuration(b.active_minutes * 60).padStart(6)}  ${apps}`);
+        }
+        return 0;
+      }
+      case "tasks": {
+        engine.detectOpenTasks();
+        const tasks = engine.listOpenTasks(50).filter((t) => t.kind !== "system");
+        if (tasks.length === 0) print("No open loops.");
+        for (const t of tasks) {
+          print(`[${t.kind}] ${t.title}  (${t.first_seen_local})`);
+          if (t.context_snippet) print(`    ${t.context_snippet}`);
+        }
+        return 0;
+      }
+      case "seed-demo": {
+        const n = engine.seedDemo();
+        engine.detectOpenTasks();
+        print(`Added ${n} synthetic captures (tagged "demo") to ${engine.dbPath}`);
+        print(`Try: sutra-mcp search "bm25"   ·   sutra-mcp timeline yesterday   ·   sutra-mcp tasks`);
+        return 0;
+      }
+      case "clear-demo": {
+        print(`Removed ${engine.clearDemo()} synthetic captures.`);
+        return 0;
+      }
+      default:
+        process.stderr.write(`Unknown command "${command}".\n\n${HELP}`);
+        return 2;
     }
-    const hits = engine.searchMemory(query, filters, limit ?? 20);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ mode: "keyword", hits }, null, 2),
-        },
-      ],
-    };
+  } finally {
+    engine.close();
   }
-);
+}
 
-server.tool(
-  "get_timeline",
-  "Get a chronological activity timeline from Sutrana memory for a date or range.",
-  {
-    date_or_range: z
-      .string()
-      .describe("today | yesterday | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD"),
-    granularity: z.enum(["day", "hour"]).optional(),
-    filters: filtersSchema,
-  },
-  async ({ date_or_range, granularity, filters }) => {
-    const { start, end } = parseDateOrRange(date_or_range);
-    const buckets = engine.timeline(
-      start,
-      end,
-      granularity ?? "hour",
-      filters
-    );
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ start, end, buckets }, null, 2),
-        },
-      ],
-    };
+async function main(): Promise<void> {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "--version" || command === "-v") {
+    process.stdout.write(`${version}\n`);
+  } else if (command === "--help" || command === "-h" || command === "help") {
+    process.stdout.write(HELP);
+  } else if (!command || command === "serve") {
+    await serve();
+  } else {
+    process.exitCode = await cli(command, rest);
   }
-);
-
-server.tool(
-  "list_open_tasks",
-  "List Sutrana open tasks / cold-loop candidates (same feed as the menu bar).",
-  {
-    limit: z.number().int().min(1).max(100).optional(),
-    refresh: z
-      .boolean()
-      .optional()
-      .describe("Re-run heuristic detection before listing"),
-  },
-  async ({ limit, refresh }) => {
-    if (refresh) engine.detectOpenTasks();
-    const tasks = engine.listOpenTasks(limit ?? 30);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ tasks }, null, 2),
-        },
-      ],
-    };
-  }
-);
-
-server.tool(
-  "suggest_followups",
-  "Suggest follow-ups from Sutrana open-task heuristics over recent memory.",
-  {
-    limit: z.number().int().min(1).max(50).optional(),
-  },
-  async ({ limit }) => {
-    engine.detectOpenTasks();
-    const tasks = engine.listOpenTasks(limit ?? 20);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(
-            {
-              suggestions: tasks.map((t) => ({
-                id: t.id,
-                title: t.title,
-                kind: t.kind,
-                staleness_hours: t.staleness_hours,
-                context: t.context_snippet,
-                app_id: t.app_id,
-              })),
-            },
-            null,
-            2
-          ),
-        },
-      ],
-    };
-  }
-);
-
-server.tool(
-  "list_day_summaries",
-  "List condensed long-term day summaries from Sutrana memory.",
-  {
-    days_back: z.number().int().min(1).max(30).optional(),
-    rebuild: z.boolean().optional(),
-  },
-  async ({ days_back, rebuild }) => {
-    if (rebuild !== false) {
-      engine.ensureDaySummaries(days_back ?? 7);
-    }
-    const summaries = engine.listDaySummaries(days_back ?? 7);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ summaries }, null, 2),
-        },
-      ],
-    };
-  }
-);
-
-server.tool(
-  "embed_recent_memory",
-  "Optionally embed recent events via local Ollama for hybrid semantic search.",
-  {
-    limit: z.number().int().min(1).max(200).optional(),
-  },
-  async ({ limit }) => {
-    const embedded = await engine.embedMissing(limit ?? 50);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ embedded }, null, 2),
-        },
-      ],
-    };
-  }
-);
-
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
 }
 
 main().catch((err) => {
-  console.error(err);
+  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(1);
 });

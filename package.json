@@ -1,19 +1,20 @@
 {
-  "name": "sutrana",
+  "name": "sutra",
   "private": true,
-  "version": "0.1.0",
-  "description": "Mac-native ambient memory + MCP server",
+  "version": "0.2.0",
+  "description": "Local-first ambient memory for Mac, with an MCP server for Claude and Cursor",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @sutrana/memory && npm run build -w @sutrana/mcp",
-    "mcp": "npm run start -w @sutrana/mcp",
-    "typecheck": "npm run typecheck -w @sutrana/memory && npm run typecheck -w @sutrana/mcp",
-    "test": "npm test -w @sutrana/memory"
+    "build": "npm run build -w packages/memory && npm run build -w packages/mcp",
+    "typecheck": "npm run build -w packages/memory && npm run typecheck -w packages/mcp",
+    "test": "npm test -w packages/memory && npm test -w packages/mcp",
+    "mcp": "node packages/mcp/dist/index.js",
+    "demo": "node packages/mcp/dist/index.js seed-demo"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "license": "MIT"
 }

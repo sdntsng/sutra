@@ -11,7 +11,9 @@ apps/mac/.build/
 apps/mac/DerivedData/
 *.xcuserstate
 xcuserdata/
-apps/mac/Sutrana.app/
+apps/mac/Sutra.app/
+apps/mac/Sutra.zip
+apps/mac/Sutra.zip.sha256
 
 # Local data (never commit)
 *.db

@@ -22,10 +22,10 @@ xcodebuild -version
 xcrun --show-sdk-path
 swift --version | head -1
 
-echo "Building Sutrana..."
+echo "Building Sutra..."
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 chmod +x Scripts/build-app.sh
 ./Scripts/build-app.sh
 
-echo "Done. Launch with: open \"$ROOT/Sutrana.app\""
+echo "Done. Launch with: open \"$ROOT/Sutra.app\""

@@ -1,33 +1,37 @@
-# Cursor — Sutrana MCP
+# Cursor and other MCP clients
 
-1. Build:
+## 1. Build the server
 
 ```bash
-cd /path/to/sutrana
+cd /path/to/sutra
 npm install
 npm run build
 ```
 
-2. Add to Cursor MCP settings (UI or `~/.cursor/mcp.json`):
+Node 22 or later.
+
+## 2. Add the server
+
+Cursor: Settings, MCP, or edit `~/.cursor/mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "sutrana": {
+    "sutra": {
       "command": "node",
-      "args": [
-        "/ABS/PATH/TO/sutrana/packages/mcp/dist/index.js"
-      ]
+      "args": ["/ABS/PATH/TO/sutra/packages/mcp/dist/index.js"]
     }
   }
 }
 ```
 
-Replace `/ABS/PATH/TO/sutrana` with your clone path.
+Replace `/ABS/PATH/TO/sutra` with your clone path. Any client that speaks MCP over stdio (Windsurf, Zed, VS Code, Codex CLI) takes the same command and argument.
 
-3. Enable the server and ask Cursor about your recent screen activity via the Sutrana tools.
+## 3. Use it
 
-## Optional hybrid search
+Ask about your recent screen activity: "what was the error I saw in the terminal an hour ago", "which PR was I reviewing this morning".
+
+## Optional: semantic search
 
 Run [Ollama](https://ollama.com) with an embedding model:
 
@@ -35,4 +39,14 @@ Run [Ollama](https://ollama.com) with an embedding model:
 ollama pull nomic-embed-text
 ```
 
-Then use `embed_recent_memory` and `search_memory` with `hybrid: true`.
+Ask the client to run `embed_recent_memory`. From then on `search_memory` blends keyword and semantic matches. Set `SUTRA_OLLAMA_URL` or `SUTRA_EMBED_MODEL` in the server's `env` block to change the endpoint or model.
+
+## Environment
+
+| Variable | Default |
+| --- | --- |
+| `SUTRA_DATA_DIR` | `~/Library/Application Support/Sutra` |
+| `SUTRA_OLLAMA_URL` | `http://127.0.0.1:11434` |
+| `SUTRA_EMBED_MODEL` | `nomic-embed-text` |
+
+Troubleshooting is in [claude-desktop.md](claude-desktop.md#troubleshooting).

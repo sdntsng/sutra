@@ -5,26 +5,39 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>Sutrana</string>
+	<string>Sutra</string>
 	<key>CFBundleIdentifier</key>
-	<string>ai.sutrana.app</string>
+	<string>ai.sutra.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Sutrana</string>
+	<string>Sutra</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ai.sutra.app.event</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sutra</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT License</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Sutrana captures your screen locally to build searchable ambient memory. Data stays on this Mac.</string>
+	<string>Sutra captures your screen locally to build searchable ambient memory. Data stays on this Mac.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Sutrana may read browser tab URLs to enrich local memory context.</string>
+	<string>Sutra reads the current tab's URL from your browser so memories link back to the page. It stays on this Mac.</string>
 </dict>
 </plist>

@@ -1,26 +1,29 @@
+import path from "node:path";
 import type Database from "better-sqlite3";
+import { clearDemo, seedDemo } from "./demo.js";
 import {
   applyRetention,
+  getEventById,
+  getStats,
   insertEvents,
   recentDuplicateHash,
-  rowToEvent,
 } from "./events.js";
 import {
   embedMissingEvents,
+  embeddingStatus,
   hybridSearch,
+  ollamaAvailable,
   upsertEventEmbedding,
 } from "./embeddings.js";
 import {
   detectOpenTasks,
   dismissTask,
+  ensureWelcomeTask,
   listOpenTasks,
+  reopenTask,
   snoozeTask,
 } from "./open-tasks.js";
-import {
-  defaultDbPath,
-  ensureDataDirs,
-  openDatabase,
-} from "./schema.js";
+import { defaultDbPath, ensureDataDirs, getSetting, openDatabase } from "./schema.js";
 import { getTimeline, searchKeyword } from "./search.js";
 import {
   buildDaySummary,
@@ -31,6 +34,7 @@ import type {
   DaySummary,
   MemoryEvent,
   MemoryHit,
+  MemoryStats,
   OpenTask,
   SearchFilters,
   TimelineBucket,
@@ -42,34 +46,36 @@ export class MemoryEngine {
   readonly dataDir: string;
   readonly screenshotsDir: string;
 
+  /** Opens (and creates if needed) the database; its folder is the data dir. */
   constructor(dbPath = defaultDbPath()) {
-    const dirs = ensureDataDirs();
+    this.dbPath = path.resolve(dbPath);
+    const dirs = ensureDataDirs(path.dirname(this.dbPath));
     this.dataDir = dirs.dataDir;
     this.screenshotsDir = dirs.screenshotsDir;
-    this.dbPath = dbPath;
-    this.db = openDatabase(dbPath);
+    this.db = openDatabase(this.dbPath);
   }
 
   static default(): MemoryEngine {
-    return new MemoryEngine(ensureDataDirs().dbPath);
+    return new MemoryEngine(defaultDbPath());
   }
 
   insertEvents(events: MemoryEvent[]): number {
     return insertEvents(this.db, events);
   }
 
+  getEvent(id: string): MemoryEvent | null {
+    return getEventById(this.db, id);
+  }
+
   isRecentDuplicate(hash: string, withinSeconds = 30): boolean {
     return recentDuplicateHash(this.db, hash, withinSeconds);
   }
 
-  searchMemory(
-    query: string,
-    filters?: SearchFilters,
-    limit = 20
-  ): MemoryHit[] {
+  searchMemory(query: string, filters?: SearchFilters, limit = 20): MemoryHit[] {
     return searchKeyword(this.db, query, filters, limit);
   }
 
+  /** Keyword + semantic when embeddings exist and Ollama answers; keyword otherwise. */
   async searchMemoryHybrid(
     query: string,
     filters?: SearchFilters,
@@ -103,8 +109,19 @@ export class MemoryEngine {
     return snoozeTask(this.db, id, hours);
   }
 
-  applyRetention(days: number) {
-    return applyRetention(this.db, days);
+  reopenTask(id: string): boolean {
+    return reopenTask(this.db, id);
+  }
+
+  ensureWelcomeTask(): void {
+    ensureWelcomeTask(this.db);
+  }
+
+  applyRetention(days: number, screenshotDays?: number) {
+    return applyRetention(this.db, days, {
+      screenshotsDir: this.screenshotsDir,
+      screenshotRetentionDays: screenshotDays,
+    });
   }
 
   async embedEvent(event: MemoryEvent): Promise<boolean> {
@@ -116,6 +133,14 @@ export class MemoryEngine {
 
   async embedMissing(limit = 50): Promise<number> {
     return embedMissingEvents(this.db, limit);
+  }
+
+  embeddingStatus() {
+    return embeddingStatus(this.db);
+  }
+
+  ollamaAvailable(): Promise<boolean> {
+    return ollamaAvailable();
   }
 
   buildDaySummary(day?: string): DaySummary {
@@ -130,30 +155,65 @@ export class MemoryEngine {
     return listDaySummaries(this.db, limit);
   }
 
+  stats(): MemoryStats {
+    return getStats(this.db, { dataDir: this.dataDir, dbPath: this.dbPath });
+  }
+
+  /** The menu-bar app's "MCP access" switch. On unless explicitly turned off. */
+  mcpEnabled(): boolean {
+    return getSetting(this.db, "mcp_enabled") !== "0";
+  }
+
+  seedDemo(): number {
+    return seedDemo(this.db);
+  }
+
+  clearDemo(): number {
+    return clearDemo(this.db);
+  }
+
   close(): void {
     this.db.close();
   }
 }
 
 export {
+  defaultDataDir,
   defaultDbPath,
   ensureDataDirs,
+  getSetting,
   openDatabase,
+  setSetting,
   SCHEMA_SQL,
+  SCHEMA_VERSION,
 } from "./schema.js";
 export type * from "./types.js";
-export { rowToEvent, insertEvents } from "./events.js";
-export { searchKeyword, getTimeline } from "./search.js";
 export {
-  listOpenTasks,
+  applyRetention,
+  getEventById,
+  getStats,
+  insertEvents,
+  rowToEvent,
+} from "./events.js";
+export { getTimeline, searchKeyword } from "./search.js";
+export {
+  candidatesFor,
+  classifyContext,
   detectOpenTasks,
   dismissTask,
+  ensureWelcomeTask,
+  listOpenTasks,
+  normalizeKey,
+  reopenTask,
   snoozeTask,
+  taskIdForKey,
 } from "./open-tasks.js";
 export {
-  hybridSearch,
-  embedText,
   embedMissingEvents,
+  embedText,
+  embeddingStatus,
+  hybridSearch,
+  ollamaAvailable,
   upsertEventEmbedding,
 } from "./embeddings.js";
 export {
@@ -161,3 +221,16 @@ export {
   ensureRecentDaySummaries,
   listDaySummaries,
 } from "./summaries.js";
+export {
+  formatDuration,
+  formatLocal,
+  localDayBounds,
+  localDayKey,
+  parseWhen,
+  timezoneName,
+  utcOffsetLabel,
+  WHEN_FORMATS,
+} from "./time.js";
+export type { TimeRange } from "./time.js";
+export { clearDemo, demoEvents, seedDemo } from "./demo.js";
+export { appName } from "./apps.js";
