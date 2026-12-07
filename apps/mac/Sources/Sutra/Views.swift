@@ -13,34 +13,38 @@ struct PopoverRootView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { t in
-                    Text(t.rawValue).tag(t)
+        if appState.showOnboarding {
+            OnboardingView()
+        } else {
+            VStack(spacing: 0) {
+                header
+                Picker("", selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { t in
+                        Text(t.rawValue).tag(t)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
 
-            Group {
-                switch tab {
-                case .tasks:
-                    OpenTasksView()
-                case .search:
-                    SearchView()
-                case .settings:
-                    SettingsView()
-                case .permissions:
-                    PermissionsView()
+                Group {
+                    switch tab {
+                    case .tasks:
+                        OpenTasksView()
+                    case .search:
+                        SearchView()
+                    case .settings:
+                        SettingsView()
+                    case .permissions:
+                        PermissionsView()
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: 400, height: 540)
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 400, height: 540)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var header: some View {
@@ -175,12 +179,22 @@ struct OpenTaskRowView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(3)
             HStack(spacing: 6) {
-                Text(task.kind)
+                Text(task.owner == "them" ? "waiting" : task.kind)
                     .font(.system(size: 10, weight: .medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 4))
+                if let person = task.counterparty, !person.isEmpty {
+                    Text(person)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                if let due = task.dueHint, !due.isEmpty {
+                    Text("due \(due)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                }
                 if let app = task.appId?.split(separator: ".").last {
                     Text(String(app))
                         .font(.system(size: 10))
@@ -200,6 +214,12 @@ struct OpenTaskRowView: View {
                 HStack(spacing: 12) {
                     Button("Done") { appState.dismissTask(task.id) }
                     Button("Snooze 24h") { appState.snoozeTask(task.id, hours: 24) }
+                    if let reply = task.suggestedReply, !reply.isEmpty {
+                        Button("Copy reply") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(reply, forType: .string)
+                        }
+                    }
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11))
@@ -298,6 +318,7 @@ struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @State private var privateAppsText: String = ""
     @State private var confirmForgetAll = false
+    @State private var memoryStatusNote: String?
 
     var body: some View {
         Form {
@@ -368,6 +389,122 @@ struct SettingsView: View {
                             .filter { !$0.isEmpty }
                     }
                 Text("Their windows are cut out of the frame even when another app is in front. Chrome and Brave incognito windows are skipped too.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Providers & AI") {
+                Picker("Memory provider", selection: Binding(
+                    get: { appState.providerConfig.memory.provider },
+                    set: { next in
+                        guard !next.isComingSoon else {
+                            memoryStatusNote = "Brainy Cloud (API key) is coming soon. Use Brainy (local) today."
+                            return
+                        }
+                        appState.providerConfig.memory.provider = next
+                        appState.providerConfig.memory.baseUrl = next.defaultBaseUrl
+                        memoryStatusNote = nil
+                    }
+                )) {
+                    ForEach(MemoryProviderKind.allCases) { p in
+                        Text(p.isComingSoon ? "\(p.label) — Coming soon" : p.label).tag(p)
+                    }
+                }
+                if appState.providerConfig.memory.provider != .local {
+                    TextField(
+                        "Memory URL",
+                        text: Binding(
+                            get: { appState.providerConfig.memory.baseUrl ?? appState.providerConfig.memory.provider.defaultBaseUrl },
+                            set: { appState.providerConfig.memory.baseUrl = $0 }
+                        )
+                    )
+                    SecureField(
+                        "Memory API key",
+                        text: Binding(
+                            get: { appState.providerConfig.memory.apiKey ?? "" },
+                            set: { appState.providerConfig.memory.apiKey = $0.isEmpty ? nil : $0 }
+                        )
+                    )
+                    Button("Test memory provider") {
+                        let cfg = appState.providerConfig.memory
+                        Task {
+                            let res = await ProviderHealthChecker.testMemory(cfg)
+                            await MainActor.run { memoryStatusNote = res.message }
+                        }
+                    }
+                }
+                if let note = memoryStatusNote {
+                    Text(note)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+
+                Picker("Open-loop LLM", selection: Binding(
+                    get: { appState.providerConfig.llm.provider },
+                    set: { next in
+                        appState.providerConfig.llm.provider = next
+                        appState.providerConfig.llm.baseUrl = next.defaultBaseUrl
+                        appState.providerConfig.llm.model = next.defaultModel
+                    }
+                )) {
+                    ForEach(LlmProviderKind.allCases) { p in
+                        Text(p.label).tag(p)
+                    }
+                }
+                if appState.providerConfig.llm.provider != .none {
+                    TextField(
+                        "LLM model",
+                        text: Binding(
+                            get: { appState.providerConfig.llm.model ?? appState.providerConfig.llm.provider.defaultModel },
+                            set: { appState.providerConfig.llm.model = $0 }
+                        )
+                    )
+                    if appState.providerConfig.llm.provider.needsApiKey || appState.providerConfig.llm.provider == .openaiCompatible {
+                        SecureField(
+                            "LLM API key",
+                            text: Binding(
+                                get: { appState.providerConfig.llm.apiKey ?? "" },
+                                set: { appState.providerConfig.llm.apiKey = $0.isEmpty ? nil : $0 }
+                            )
+                        )
+                    }
+                }
+
+                Picker("Embeddings", selection: Binding(
+                    get: { appState.providerConfig.embedding.provider },
+                    set: { next in
+                        appState.providerConfig.embedding.provider = next
+                        appState.providerConfig.embedding.baseUrl = next.defaultBaseUrl
+                        appState.providerConfig.embedding.model = next.defaultModel
+                    }
+                )) {
+                    ForEach(EmbeddingProviderKind.allCases) { p in
+                        Text(p.label).tag(p)
+                    }
+                }
+                if appState.providerConfig.embedding.provider != .none {
+                    TextField(
+                        "Embedding model",
+                        text: Binding(
+                            get: { appState.providerConfig.embedding.model ?? appState.providerConfig.embedding.provider.defaultModel },
+                            set: { appState.providerConfig.embedding.model = $0 }
+                        )
+                    )
+                    if appState.providerConfig.embedding.provider.needsApiKey || appState.providerConfig.embedding.provider == .openaiCompatible {
+                        SecureField(
+                            "Embedding API key",
+                            text: Binding(
+                                get: { appState.providerConfig.embedding.apiKey ?? "" },
+                                set: { appState.providerConfig.embedding.apiKey = $0.isEmpty ? nil : $0 }
+                            )
+                        )
+                    }
+                }
+
+                Button("Run setup wizard…") {
+                    appState.openOnboarding()
+                }
+                Text("Saved in providers.json (0600) and shared with sutra-mcp.")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }

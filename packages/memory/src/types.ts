@@ -71,7 +71,7 @@ export interface TimelineBucket {
   sample_titles: string[];
 }
 
-export type OpenTaskKind = "commitment" | "unanswered" | "meeting" | "system";
+export type OpenTaskKind = "commitment" | "unanswered" | "meeting" | "waiting" | "system";
 
 export interface OpenTask {
   id: string;
@@ -90,6 +90,12 @@ export interface OpenTask {
   /** When it was last seen or changed (unix seconds). */
   updated_at: number;
   first_seen_local: string;
+  /** Optional structured metadata populated when an LLM task extractor is enabled. */
+  counterparty?: string | null;
+  owner?: "me" | "them" | string | null;
+  due_hint?: string | null;
+  suggested_reply?: string | null;
+  extractor?: "rules" | "llm" | string | null;
 }
 
 export interface DaySummary {
@@ -120,4 +126,72 @@ export interface MemoryStats {
   capture_paused: boolean | null;
   mcp_enabled: boolean;
   timezone: string;
+}
+
+export type LlmProviderKind =
+  | "none"
+  | "ollama"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "openai-compatible";
+
+export type EmbeddingProviderKind =
+  | "none"
+  | "ollama"
+  | "openai"
+  | "gemini"
+  | "openai-compatible";
+
+export type MemoryProviderKind =
+  | "local"
+  | "brainy-local"
+  | "brainy-cloud"
+  | "mem0"
+  | "supermemory"
+  | "zep"
+  | "custom";
+
+export interface LlmProviderConfig {
+  provider: LlmProviderKind;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}
+
+export interface EmbeddingProviderConfig {
+  provider: EmbeddingProviderKind;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}
+
+export interface MemoryProviderConfig {
+  provider: MemoryProviderKind;
+  base_url?: string;
+  api_key?: string;
+  /** Brainy / multi-tenant providers. */
+  tenant_id?: string;
+  subject_id?: string;
+  /** Optional user/project id for Mem0 / Supermemory / Zep. */
+  user_id?: string;
+}
+
+export interface ProviderConfig {
+  version: number;
+  onboarding_completed: boolean;
+  llm: LlmProviderConfig;
+  embedding: EmbeddingProviderConfig;
+  memory: MemoryProviderConfig;
+}
+
+export interface PublicProviderConfig {
+  version: number;
+  onboarding_completed: boolean;
+  llm: Omit<LlmProviderConfig, "api_key"> & { has_api_key: boolean };
+  embedding: Omit<EmbeddingProviderConfig, "api_key"> & { has_api_key: boolean };
+  memory: Omit<MemoryProviderConfig, "api_key"> & {
+    has_api_key: boolean;
+    coming_soon?: boolean;
+  };
 }

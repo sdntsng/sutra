@@ -24,6 +24,11 @@ struct OpenTaskRow: Identifiable, Equatable {
     /// Hours since the loop was first seen on screen.
     let stalenessHours: Double
     let status: String
+    let counterparty: String?
+    let owner: String?
+    let dueHint: String?
+    let suggestedReply: String?
+    let extractor: String?
 }
 
 struct SearchHitRow: Identifiable, Equatable {

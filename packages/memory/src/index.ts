@@ -10,11 +10,23 @@ import {
 } from "./events.js";
 import {
   embedMissingEvents,
+  embeddingProviderAvailable,
   embeddingStatus,
   hybridSearch,
   ollamaAvailable,
   upsertEventEmbedding,
 } from "./embeddings.js";
+import { extractOpenTasksWithLLM, testLlmConnection } from "./llm-tasks.js";
+import {
+  searchMemoryProvider,
+  syncEventsToMemoryProvider,
+  testMemoryProvider,
+} from "./memory-providers.js";
+import {
+  loadProviderConfig,
+  redactProviderConfig,
+  saveProviderConfig,
+} from "./providers.js";
 import {
   detectOpenTasks,
   dismissTask,
@@ -75,13 +87,13 @@ export class MemoryEngine {
     return searchKeyword(this.db, query, filters, limit);
   }
 
-  /** Keyword + semantic when embeddings exist and Ollama answers; keyword otherwise. */
+  /** Keyword + semantic when embeddings exist and provider answers; keyword otherwise. */
   async searchMemoryHybrid(
     query: string,
     filters?: SearchFilters,
     limit = 20
   ): Promise<{ hits: MemoryHit[]; mode: "hybrid" | "keyword" }> {
-    return hybridSearch(this.db, query, filters, limit);
+    return hybridSearch(this.db, query, filters, limit, { dataDir: this.dataDir });
   }
 
   timeline(
@@ -128,19 +140,59 @@ export class MemoryEngine {
     const text = [event.window_title, event.ocr_text, event.transcript]
       .filter(Boolean)
       .join("\n");
-    return upsertEventEmbedding(this.db, event.id, text);
+    return upsertEventEmbedding(this.db, event.id, text, { dataDir: this.dataDir });
   }
 
   async embedMissing(limit = 50): Promise<number> {
-    return embedMissingEvents(this.db, limit);
+    return embedMissingEvents(this.db, limit, { dataDir: this.dataDir });
   }
 
   embeddingStatus() {
-    return embeddingStatus(this.db);
+    return embeddingStatus(this.db, { dataDir: this.dataDir });
   }
 
   ollamaAvailable(): Promise<boolean> {
     return ollamaAvailable();
+  }
+
+  embeddingAvailable(): Promise<boolean> {
+    return embeddingProviderAvailable({ dataDir: this.dataDir });
+  }
+
+  providers() {
+    return loadProviderConfig(this.dataDir);
+  }
+
+  publicProviders() {
+    return redactProviderConfig(this.providers());
+  }
+
+  saveProviders(config: ReturnType<typeof loadProviderConfig>): string {
+    return saveProviderConfig(config, this.dataDir);
+  }
+
+  syncOpenTasksWithLLM(lookbackHours = 48, maxThreads = 8) {
+    return extractOpenTasksWithLLM(this.db, {
+      dataDir: this.dataDir,
+      lookbackHours,
+      maxThreads,
+    });
+  }
+
+  testLlmProvider() {
+    return testLlmConnection({ dataDir: this.dataDir });
+  }
+
+  testMemoryProvider() {
+    return testMemoryProvider({ dataDir: this.dataDir });
+  }
+
+  syncMemoryProvider(limit = 50) {
+    return syncEventsToMemoryProvider(this.db, limit, { dataDir: this.dataDir });
+  }
+
+  searchExternalMemory(query: string, limit = 10) {
+    return searchMemoryProvider(query, limit, { dataDir: this.dataDir });
   }
 
   buildDaySummary(day?: string): DaySummary {
@@ -211,11 +263,44 @@ export {
 export {
   embedMissingEvents,
   embedText,
+  embeddingProviderAvailable,
   embeddingStatus,
   hybridSearch,
   ollamaAvailable,
+  resolveEmbedConfig,
   upsertEventEmbedding,
 } from "./embeddings.js";
+export {
+  extractOpenTasksWithLLM,
+  parseExtractionJson,
+  resolveLlmConfig,
+  testLlmConnection,
+} from "./llm-tasks.js";
+export type { LlmTaskOptions, LlmTaskSyncResult } from "./llm-tasks.js";
+export {
+  resolveMemoryProviderConfig,
+  searchMemoryProvider,
+  syncEventsToMemoryProvider,
+  testMemoryProvider,
+} from "./memory-providers.js";
+export type {
+  ExternalMemoryHit,
+  MemoryProviderHealth,
+  MemoryProviderOptions,
+  MemoryProviderSyncResult,
+} from "./memory-providers.js";
+export {
+  defaultProviderConfig,
+  EMBEDDING_PROVIDERS,
+  LLM_PROVIDERS,
+  loadProviderConfig,
+  MEMORY_PROVIDERS,
+  PROVIDER_CONFIG_VERSION,
+  providersConfigPath,
+  redactProviderConfig,
+  saveProviderConfig,
+} from "./providers.js";
+export type { ProviderOption } from "./providers.js";
 export {
   buildDaySummary,
   ensureRecentDaySummaries,

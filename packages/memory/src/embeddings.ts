@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { appName } from "./apps.js";
+import { EMBEDDING_PROVIDERS, loadProviderConfig } from "./providers.js";
 import {
   collapseHits,
   excerptFrom,
@@ -8,21 +9,59 @@ import {
   searchKeyword,
 } from "./search.js";
 import { formatLocal } from "./time.js";
-import type { MemoryHit, SearchFilters } from "./types.js";
+import type {
+  EmbeddingProviderKind,
+  MemoryHit,
+  SearchFilters,
+} from "./types.js";
 
 /**
- * Optional semantic search through a local Ollama server. Nothing here runs
- * unless the user has Ollama up; every call degrades to "not available".
+ * Optional semantic search via local Ollama or a BYO embedding provider
+ * (OpenAI, Gemini, or OpenAI-compatible). Nothing runs unless configured
+ * or reachable; every call degrades cleanly to keyword FTS5 search.
  */
 
 export interface EmbedOptions {
+  provider?: EmbeddingProviderKind;
   baseUrl?: string;
   model?: string;
+  apiKey?: string;
+  dataDir?: string;
 }
 
-const ollamaUrl = () =>
-  (process.env.SUTRA_OLLAMA_URL ?? "http://127.0.0.1:11434").replace(/\/+$/, "");
-const embedModel = () => process.env.SUTRA_EMBED_MODEL ?? "nomic-embed-text";
+interface ResolvedEmbedConfig {
+  provider: EmbeddingProviderKind;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+}
+
+const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+const DEFAULT_EMBED_MODEL = "nomic-embed-text";
+
+function defaultUrlFor(provider: EmbeddingProviderKind): string {
+  return (
+    EMBEDDING_PROVIDERS.find((p) => p.id === provider)?.defaultBaseUrl ?? DEFAULT_OLLAMA_URL
+  );
+}
+
+function defaultModelFor(provider: EmbeddingProviderKind): string {
+  return (
+    EMBEDDING_PROVIDERS.find((p) => p.id === provider)?.defaultModel ?? DEFAULT_EMBED_MODEL
+  );
+}
+
+export function resolveEmbedConfig(opts?: EmbedOptions): ResolvedEmbedConfig {
+  const cfg = loadProviderConfig(opts?.dataDir).embedding;
+  const provider: EmbeddingProviderKind =
+    opts?.provider ??
+    (opts?.baseUrl && cfg.provider === "none" ? "ollama" : cfg.provider);
+  const rawBase = opts?.baseUrl ?? cfg.base_url ?? defaultUrlFor(provider);
+  const baseUrl = rawBase.replace(/\/+$/, "");
+  const model = opts?.model ?? cfg.model ?? defaultModelFor(provider);
+  const apiKey = opts?.apiKey ?? cfg.api_key;
+  return { provider, baseUrl, model, apiKey };
+}
 
 /** Newest embeddings considered per semantic query (brute-force cosine). */
 const MAX_CANDIDATES = 20_000;
@@ -61,11 +100,16 @@ function withTaskPrefix(text: string, model: string, kind: "query" | "document")
   return `${kind === "query" ? "search_query" : "search_document"}: ${text}`;
 }
 
-async function postJson(url: string, body: unknown, timeoutMs: number): Promise<unknown | null> {
+async function postJson(
+  url: string,
+  body: unknown,
+  timeoutMs: number,
+  headers: Record<string, string> = {}
+): Promise<unknown | null> {
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -80,45 +124,107 @@ export async function embedText(
   text: string,
   opts?: EmbedOptions & { kind?: "query" | "document" }
 ): Promise<number[] | null> {
-  const baseUrl = (opts?.baseUrl ?? ollamaUrl()).replace(/\/+$/, "");
-  const model = opts?.model ?? embedModel();
+  const cfg = resolveEmbedConfig(opts);
+  if (cfg.provider === "none") return null;
   const trimmed = text.trim();
   if (!trimmed) return null;
-  const input = withTaskPrefix(trimmed.slice(0, 8000), model, opts?.kind ?? "document");
+  const input = withTaskPrefix(trimmed.slice(0, 8000), cfg.model, opts?.kind ?? "document");
 
-  // Current Ollama API first, then the legacy endpoint for older servers.
-  const modern = (await postJson(`${baseUrl}/api/embed`, { model, input }, 30_000)) as {
-    embeddings?: number[][];
-  } | null;
-  const vec = modern?.embeddings?.[0];
-  if (Array.isArray(vec) && vec.length > 0) return vec;
+  if (cfg.provider === "ollama") {
+    // Current Ollama API first, then the legacy endpoint for older servers.
+    const modern = (await postJson(
+      `${cfg.baseUrl}/api/embed`,
+      { model: cfg.model, input },
+      30_000
+    )) as { embeddings?: number[][] } | null;
+    const vec = modern?.embeddings?.[0];
+    if (Array.isArray(vec) && vec.length > 0) return vec;
 
-  const legacy = (await postJson(
-    `${baseUrl}/api/embeddings`,
-    { model, prompt: input },
-    30_000
-  )) as { embedding?: number[] } | null;
-  if (Array.isArray(legacy?.embedding) && legacy.embedding.length > 0) return legacy.embedding;
+    const legacy = (await postJson(
+      `${cfg.baseUrl}/api/embeddings`,
+      { model: cfg.model, prompt: input },
+      30_000
+    )) as { embedding?: number[] } | null;
+    if (Array.isArray(legacy?.embedding) && legacy.embedding.length > 0) return legacy.embedding;
+    return null;
+  }
+
+  if (cfg.provider === "openai" || cfg.provider === "openai-compatible") {
+    if (cfg.provider === "openai" && !cfg.apiKey) return null;
+    const headers: Record<string, string> = {};
+    if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+    const url = cfg.baseUrl.endsWith("/embeddings")
+      ? cfg.baseUrl
+      : `${cfg.baseUrl}/embeddings`;
+    const res = (await postJson(url, { model: cfg.model, input }, 30_000, headers)) as {
+      data?: Array<{ embedding?: number[] }>;
+    } | null;
+    const vec = res?.data?.[0]?.embedding;
+    return Array.isArray(vec) && vec.length > 0 ? vec : null;
+  }
+
+  if (cfg.provider === "gemini") {
+    if (!cfg.apiKey) return null;
+    const modelPath = cfg.model.startsWith("models/") ? cfg.model : `models/${cfg.model}`;
+    const url = `${cfg.baseUrl}/${modelPath}:embedContent?key=${encodeURIComponent(cfg.apiKey)}`;
+    const taskType = opts?.kind === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT";
+    const res = (await postJson(
+      url,
+      {
+        model: modelPath,
+        taskType,
+        content: { parts: [{ text: input }] },
+      },
+      30_000
+    )) as { embedding?: { values?: number[] } } | null;
+    const vec = res?.embedding?.values;
+    return Array.isArray(vec) && vec.length > 0 ? vec : null;
+  }
+
   return null;
 }
 
-export async function ollamaAvailable(baseUrl = ollamaUrl()): Promise<boolean> {
+export async function ollamaAvailable(baseUrl?: string): Promise<boolean> {
+  const url = (
+    baseUrl ??
+    process.env.SUTRA_OLLAMA_URL ??
+    DEFAULT_OLLAMA_URL
+  ).replace(/\/+$/, "");
   try {
-    const res = await fetch(`${baseUrl}/api/version`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${url}/api/version`, { signal: AbortSignal.timeout(1500) });
     return res.ok;
   } catch {
     return false;
   }
 }
 
-export function embeddingStatus(db: Database.Database): {
+export async function embeddingProviderAvailable(opts?: EmbedOptions): Promise<boolean> {
+  const cfg = resolveEmbedConfig(opts);
+  if (cfg.provider === "none") return false;
+  if (cfg.provider === "ollama") return ollamaAvailable(cfg.baseUrl);
+  if (cfg.provider === "openai" || cfg.provider === "gemini") {
+    return Boolean(cfg.apiKey);
+  }
+  if (cfg.provider === "openai-compatible") {
+    return Boolean(cfg.baseUrl);
+  }
+  return false;
+}
+
+export function embeddingStatus(
+  db: Database.Database,
+  opts?: EmbedOptions
+): {
+  provider: EmbeddingProviderKind;
   model: string;
   embedded: number;
   pending: number;
 } {
-  const model = embedModel();
+  const cfg = resolveEmbedConfig(opts);
   const embedded = (
-    db.prepare(`SELECT COUNT(*) AS n FROM embeddings WHERE model = ?`).get(model) as { n: number }
+    db.prepare(`SELECT COUNT(*) AS n FROM embeddings WHERE model = ?`).get(cfg.model) as {
+      n: number;
+    }
   ).n;
   const pending = (
     db
@@ -127,9 +233,9 @@ export function embeddingStatus(db: Database.Database): {
          LEFT JOIN embeddings emb ON emb.event_id = e.id AND emb.model = ?
          WHERE emb.event_id IS NULL AND ${EMBEDDABLE}`
       )
-      .get(model) as { n: number }
+      .get(cfg.model) as { n: number }
   ).n;
-  return { model, embedded, pending };
+  return { provider: cfg.provider, model: cfg.model, embedded, pending };
 }
 
 const EMBEDDABLE = `(
@@ -143,9 +249,9 @@ export async function upsertEventEmbedding(
   text: string,
   opts?: EmbedOptions
 ): Promise<boolean> {
+  const cfg = resolveEmbedConfig(opts);
   const vector = await embedText(text, { ...opts, kind: "document" });
   if (!vector) return false;
-  const model = opts?.model ?? embedModel();
   db.prepare(
     `
     INSERT INTO embeddings (event_id, model, dim, vector, created_at)
@@ -156,7 +262,7 @@ export async function upsertEventEmbedding(
       vector = excluded.vector,
       created_at = excluded.created_at
   `
-  ).run(eventId, model, vector.length, float32ToBuffer(vector), Date.now() / 1000);
+  ).run(eventId, cfg.model, vector.length, float32ToBuffer(vector), Date.now() / 1000);
   return true;
 }
 
@@ -167,9 +273,10 @@ export async function searchSemantic(
   limit = 20,
   opts?: EmbedOptions
 ): Promise<MemoryHit[] | null> {
-  const model = opts?.model ?? embedModel();
-  // Skip the network round-trip entirely when nothing has been embedded.
-  const any = db.prepare(`SELECT 1 FROM embeddings WHERE model = ? LIMIT 1`).get(model);
+  const cfg = resolveEmbedConfig(opts);
+  if (cfg.provider === "none") return null;
+  // Skip the network round-trip entirely when nothing has been embedded for this model.
+  const any = db.prepare(`SELECT 1 FROM embeddings WHERE model = ? LIMIT 1`).get(cfg.model);
   if (!any) return null;
 
   const qVec = await embedText(query, { ...opts, kind: "query" });
@@ -189,7 +296,7 @@ export async function searchSemantic(
       LIMIT ?
     `
     )
-    .iterate(model, qVec.length, ...params, MAX_CANDIDATES) as IterableIterator<
+    .iterate(cfg.model, qVec.length, ...params, MAX_CANDIDATES) as IterableIterator<
     Record<string, unknown>
   >;
 
@@ -263,7 +370,8 @@ export async function embedMissingEvents(
   limit = 50,
   opts?: EmbedOptions
 ): Promise<number> {
-  const model = opts?.model ?? embedModel();
+  const cfg = resolveEmbedConfig(opts);
+  if (cfg.provider === "none") return 0;
   const rows = db
     .prepare(
       `
@@ -275,7 +383,7 @@ export async function embedMissingEvents(
       LIMIT ?
     `
     )
-    .all(model, limit) as Array<{
+    .all(cfg.model, limit) as Array<{
     id: string;
     ocr_text: string | null;
     window_title: string | null;
@@ -286,7 +394,7 @@ export async function embedMissingEvents(
   for (const row of rows) {
     const text = [row.window_title, row.ocr_text, row.transcript].filter(Boolean).join("\n");
     if (await upsertEventEmbedding(db, row.id, text, opts)) n += 1;
-    else if (n === 0) break; // Ollama is not answering; do not wait on every row
+    else if (n === 0) break; // Provider is not answering; do not wait on every row
   }
   return n;
 }

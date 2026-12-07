@@ -398,9 +398,9 @@ npx -y sutra-mcp search "pricing deck"</pre>
             <p>Every few seconds, ScreenCaptureKit captures your focused display and Apple Vision extracts text locally. Unchanged screens extend the prior capture to measure time per app.</p>
           </div>
           <div class="card">
-            <div class="step-num">02 / INDEX</div>
-            <h3>One local SQLite file</h3>
-            <p>Text lives in <code>~/Library/Application Support/Sutra/memory.db</code> with SQLite FTS5 keyword ranking and optional local Ollama embeddings (<code>nomic-embed-text</code>).</p>
+            <div class="step-num">02 / INDEX &amp; MEMORY</div>
+            <h3>Local SQLite — or plug in Brainy</h3>
+            <p>Runs 100% locally in SQLite + FTS5 by default. Onboarding also lets you connect <strong>Brainy (local)</strong>, Mem0, Supermemory, Zep, Ollama, or your own LLM &amp; embedding keys.</p>
           </div>
           <div class="card">
             <div class="step-num">03 / RECALL</div>
@@ -411,7 +411,7 @@ npx -y sutra-mcp search "pricing deck"</pre>
       </section>
 
       <section id="tools">
-        <h2>Eight MCP tools</h2>
+        <h2>Nine MCP tools &amp; pluggable providers</h2>
         <div class="cols-2">
           <div class="card">
             <div class="tool-name">search_memory</div>
@@ -434,8 +434,8 @@ npx -y sutra-mcp search "pricing deck"</pre>
             <p>Compact per-day rollups of top apps and activity.</p>
           </div>
           <div class="card">
-            <div class="tool-name">embed_recent_memory &amp; memory_status</div>
-            <p>Optional local semantic indexing via Ollama and capture health diagnostics.</p>
+            <div class="tool-name">embed_recent_memory, sync_memory &amp; memory_status</div>
+            <p>Optional Ollama/BYO semantic indexing, LLM task extraction &amp; auto-closure, Brainy local sync, and capture diagnostics.</p>
           </div>
         </div>
       </section>

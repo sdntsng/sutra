@@ -35,6 +35,12 @@ final class AppState: ObservableObject {
         }
     }
     @Published var launchAtLogin: Bool = false
+    @Published var providerConfig: ProviderConfig {
+        didSet {
+            if didFinishInit { ProviderConfigStore.save(providerConfig) }
+        }
+    }
+    @Published var showOnboarding: Bool
     @Published var openTasks: [OpenTaskRow] = []
     @Published var lastCaptureAt: Date?
     @Published var lastError: String?
@@ -46,6 +52,7 @@ final class AppState: ObservableObject {
 
     private var housekeeping: Timer?
     private var capturesSinceScan = 0
+    private var didFinishInit = false
 
     private init() {
         self.isCapturePaused = Defaults.isCapturePaused
@@ -55,6 +62,28 @@ final class AppState: ObservableObject {
         self.keepScreenshots = Defaults.keepScreenshots
         self.privateApps = Defaults.privateApps
         self.mcpEnabled = Defaults.mcpEnabled
+        let loaded = ProviderConfigStore.load()
+        self.providerConfig = loaded
+        self.showOnboarding = !loaded.onboardingCompleted
+        self.didFinishInit = true
+    }
+
+    func completeOnboarding(keepLocalDefaults: Bool) {
+        if keepLocalDefaults {
+            var clean = ProviderConfig()
+            clean.onboardingCompleted = true
+            providerConfig = clean
+        } else {
+            if providerConfig.memory.provider.isComingSoon {
+                providerConfig.memory.provider = .local
+            }
+            providerConfig.onboardingCompleted = true
+        }
+        showOnboarding = false
+    }
+
+    func openOnboarding() {
+        showOnboarding = true
     }
 
     func bootstrap() {
@@ -115,6 +144,12 @@ final class AppState: ObservableObject {
         case .captured(let event):
             if memory.insert(event) {
                 eventCount += 1
+                if providerConfig.memory.provider == .brainyLocal {
+                    let memCfg = providerConfig.memory
+                    Task.detached(priority: .utility) {
+                        await BrainyLocalSyncer.push(event: event, config: memCfg)
+                    }
+                }
             } else if let path = event.screenshotPath {
                 // Do not leave an image on disk that the database knows nothing about.
                 try? FileManager.default.removeItem(atPath: path)

@@ -7,7 +7,7 @@ import SQLite3
 final class MemoryStore {
     private var db: OpaquePointer?
 
-    private static let schemaVersion = 2
+    private static let schemaVersion = 3
     private static let watermarkKey = "tasks_scan_ts"
 
     private enum Value {
@@ -84,7 +84,12 @@ final class MemoryStore {
           status TEXT NOT NULL DEFAULT 'open',
           snoozed_until REAL,
           created_at REAL NOT NULL DEFAULT (unixepoch('now')),
-          updated_at REAL NOT NULL DEFAULT (unixepoch('now'))
+          updated_at REAL NOT NULL DEFAULT (unixepoch('now')),
+          counterparty TEXT,
+          owner TEXT,
+          due_hint TEXT,
+          suggested_reply TEXT,
+          extractor TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_open_tasks_status ON open_tasks(status, updated_at DESC);
 
@@ -113,20 +118,31 @@ final class MemoryStore {
 
         let version = query("PRAGMA user_version;") { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
         guard version < Self.schemaVersion else { return }
-        // v2: only re-index the FTS row when searchable text changes. Capture
-        // extends timestamp_end every few seconds while the screen is static.
-        exec("""
-        BEGIN IMMEDIATE;
-        DROP TRIGGER IF EXISTS events_au;
-        CREATE TRIGGER events_au AFTER UPDATE OF ocr_text, window_title, url, transcript ON events BEGIN
-          INSERT INTO events_fts(events_fts, rowid, id, ocr_text, window_title, url, transcript)
-          VALUES ('delete', old.rowid, old.id, old.ocr_text, old.window_title, old.url, old.transcript);
-          INSERT INTO events_fts(rowid, id, ocr_text, window_title, url, transcript)
-          VALUES (new.rowid, new.id, new.ocr_text, new.window_title, new.url, new.transcript);
-        END;
-        PRAGMA user_version = \(Self.schemaVersion);
-        COMMIT;
-        """)
+        exec("BEGIN IMMEDIATE;")
+        if version < 2 {
+            // v2: only re-index the FTS row when searchable text changes. Capture
+            // extends timestamp_end every few seconds while the screen is static.
+            exec("""
+            DROP TRIGGER IF EXISTS events_au;
+            CREATE TRIGGER events_au AFTER UPDATE OF ocr_text, window_title, url, transcript ON events BEGIN
+              INSERT INTO events_fts(events_fts, rowid, id, ocr_text, window_title, url, transcript)
+              VALUES ('delete', old.rowid, old.id, old.ocr_text, old.window_title, old.url, old.transcript);
+              INSERT INTO events_fts(rowid, id, ocr_text, window_title, url, transcript)
+              VALUES (new.rowid, new.id, new.ocr_text, new.window_title, new.url, new.transcript);
+            END;
+            """)
+        }
+        if version < 3 {
+            let existingCols = Set(
+                query("PRAGMA table_info(open_tasks);") { columnText($0, 1) ?? "" }
+            )
+            for col in ["counterparty", "owner", "due_hint", "suggested_reply", "extractor"] {
+                if !existingCols.contains(col) {
+                    exec("ALTER TABLE open_tasks ADD COLUMN \(col) TEXT;")
+                }
+            }
+        }
+        exec("PRAGMA user_version = \(Self.schemaVersion); COMMIT;")
     }
 
     func close() {
@@ -289,7 +305,8 @@ final class MemoryStore {
         )
         return query(
             """
-            SELECT id, title, source, app_id, context_snippet, kind, created_at, status
+            SELECT id, title, source, app_id, context_snippet, kind, created_at, status,
+                   counterparty, owner, due_hint, suggested_reply, extractor
             FROM open_tasks
             WHERE status = 'open'
             ORDER BY created_at DESC
@@ -305,7 +322,12 @@ final class MemoryStore {
                 contextSnippet: columnText(stmt, 4),
                 kind: columnText(stmt, 5) ?? "commitment",
                 stalenessHours: max(0, (now - sqlite3_column_double(stmt, 6)) / 3600),
-                status: columnText(stmt, 7) ?? "open"
+                status: columnText(stmt, 7) ?? "open",
+                counterparty: columnText(stmt, 8),
+                owner: columnText(stmt, 9),
+                dueHint: columnText(stmt, 10),
+                suggestedReply: columnText(stmt, 11),
+                extractor: columnText(stmt, 12)
             )
         }
     }

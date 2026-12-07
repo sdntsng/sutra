@@ -38,13 +38,17 @@ npx -y sutra-mcp search "pricing deck"
 | `list_open_tasks` | Promises you typed, asks you may not have answered, meetings to follow up on. |
 | `update_open_task` | Dismiss, snooze or reopen one. |
 | `list_day_summaries` | One paragraph per day. |
-| `embed_recent_memory` | Build a local semantic index with Ollama. Optional. |
-| `memory_status` | Is capture running, how much is stored, is semantic search set up. |
+| `embed_recent_memory` | Build a semantic index with Ollama or BYO embeddings (OpenAI, Gemini, OpenAI-compatible). Optional. |
+| `sync_memory` | Run optional LLM open-loop extraction/auto-closure and sync captures to your configured memory provider (Brainy local, Mem0, Supermemory, Zep, custom). |
+| `memory_status` | Is capture running, how much is stored, and which providers are configured. |
 
 ## CLI
 
 ```
 sutra-mcp                  start the MCP server on stdio
+sutra-mcp setup            interactive onboarding (memory provider, LLM, embeddings)
+sutra-mcp providers        show configured providers (keys redacted) and check health
+sutra-mcp sync             run LLM task extraction/auto-closure + memory provider sync
 sutra-mcp status           what is in memory, is capture healthy
 sutra-mcp search <query>   keyword search
 sutra-mcp timeline [when]  activity timeline (default: today)

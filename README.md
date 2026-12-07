@@ -20,9 +20,9 @@ Once an MCP client is connected:
 
 | Part | What it does |
 | --- | --- |
-| **Menu bar app** (`apps/mac`, Swift) | Captures the focused display, runs Apple Vision OCR on device, stores text and an optional screenshot. Inbox of open loops, search, pause, forget, quit. |
-| **Memory engine** (`packages/memory`) | SQLite + FTS5. Search, timeline with time per app, open-loop detection, day summaries, optional Ollama embeddings. |
-| **MCP server** (`packages/mcp`) | Eight tools over stdio, plus a small CLI. |
+| **Menu bar app** (`apps/mac`, Swift) | Captures the focused display, runs Apple Vision OCR on device, stores text and an optional screenshot. Guided onboarding, open-loops inbox, search, pause, forget, quit, and provider settings. |
+| **Memory engine** (`packages/memory`) | SQLite + FTS5. Search, timeline with time per app, open-loop detection (built-in rules + optional Ollama/BYO LLM extractor & auto-closure), day summaries, multi-provider embeddings, and pluggable memory providers (Brainy local, Mem0, Supermemory, Zep, custom HTTP). |
+| **MCP server** (`packages/mcp`) | Nine tools over stdio, plus a CLI with interactive onboarding (`sutra-mcp setup`). |
 
 Everything lives in `~/Library/Application Support/Sutra/`. Sutra makes no network requests of its own. The only optional one is to an Ollama server on localhost.
 
@@ -98,20 +98,23 @@ More detail in [docs/claude-desktop.md](docs/claude-desktop.md) and [docs/cursor
 | `list_open_tasks` | Open loops: promises you typed, asks you may not have answered, meetings to follow up on. |
 | `update_open_task` | Dismiss, snooze or reopen one of those. |
 | `list_day_summaries` | One paragraph per day. |
-| `embed_recent_memory` | Build a local semantic index with Ollama. Optional. |
-| `memory_status` | Is capture running, how much is stored, is semantic search set up. |
+| `embed_recent_memory` | Build a semantic index with Ollama or a BYO embedding provider (OpenAI, Gemini, OpenAI-compatible). Optional. |
+| `sync_memory` | Run optional LLM open-loop extraction/auto-closure and push new captures to your configured memory provider (e.g. Brainy local). |
+| `memory_status` | Is capture running, how much is stored, and which memory/LLM/embedding providers are active. |
 
 All times are in your local timezone.
 
-### Optional: semantic search
+### Optional: onboarding, Ollama / BYO keys, and memory providers
 
-Keyword search works out of the box. To also match by meaning, run [Ollama](https://ollama.com) locally:
+Out of the box, Sutra stays **100% local and rule-based** (SQLite + FTS5, regex open loops, zero network). When you want more, run the onboarding wizard in the Mac app (**Settings → Run setup wizard**) or in the terminal (`sutra-mcp setup`). Choices are stored in `providers.json` (`0600` permissions) and shared between the Mac app and MCP server:
 
-```bash
-ollama pull nomic-embed-text
-```
-
-Then ask your client to run `embed_recent_memory`. After that `search_memory` blends keyword and semantic results on its own.
+- **Memory provider** (layers on top of local SQLite):
+  1. **Built-in SQLite** *(default)* — single local file, zero external services.
+  2. **Brainy (local)** — self-hosted [Brainy](https://github.com/tryvinci/brainy) on `http://127.0.0.1:8080` for governed long-term memory, corrections, and hybrid recall.
+  3. **Brainy Cloud (API key)** — *coming soon*.
+  4. **Other providers** — Mem0, Supermemory, Zep, or any custom HTTP endpoint (`POST /ingest`, `GET /search`).
+- **Open-loop task intelligence:** Built-in rules *(default)*, **Ollama (local)** (e.g. `qwen2.5:3b`), or **BYO API key** (OpenAI, Anthropic, Google Gemini, OpenAI-compatible) — distinguishes who owes whom (`me` vs `waiting`), auto-closes open tasks when a later capture shows you replied, and drafts short replies.
+- **Embeddings (semantic search):** Keyword FTS5 only *(default)*, **Ollama** (`nomic-embed-text`), or **BYO API key** (OpenAI `text-embedding-3-small`, Gemini `text-embedding-004`, OpenAI-compatible). Then run `embed_recent_memory` so `search_memory` blends keyword and semantic matches automatically.
 
 ## Privacy
 

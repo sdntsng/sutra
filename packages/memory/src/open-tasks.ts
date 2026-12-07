@@ -149,6 +149,11 @@ function mapTask(row: Record<string, unknown>, now: number): OpenTask {
     created_at: created,
     updated_at: Number(row.updated_at),
     first_seen_local: formatLocal(created),
+    counterparty: (row.counterparty as string | null) ?? null,
+    owner: (row.owner as string | null) ?? null,
+    due_hint: (row.due_hint as string | null) ?? null,
+    suggested_reply: (row.suggested_reply as string | null) ?? null,
+    extractor: (row.extractor as string | null) ?? "rules",
   };
 }
 

@@ -25,12 +25,16 @@ The first version meant to be used every day. v0.1 proved the pipeline; this one
 - The "Let MCP clients read memory" switch now does something: the server checks it on every call.
 - Time on screen: unchanged screens extend the previous capture, and timelines report minutes per app.
 - Natural-language search: stop words are dropped, all-terms falls back to any-term, excerpts are taken around the match, and repeated captures of one window collapse into one hit.
-- MCP tools `get_event` (full text, optional screenshot), `update_open_task` and `memory_status`. Time filters accept `today`, `last 3 hours`, `2026-12-01..2026-12-05` and similar.
-- CLI: `sutra-mcp status | search | timeline | tasks | seed-demo | clear-demo`.
+- MCP tools `get_event` (full text, optional screenshot), `update_open_task`, `sync_memory` and `memory_status`. Time filters accept `today`, `last 3 hours`, `2026-12-01..2026-12-05` and similar.
+- Guided onboarding in both the Mac app and CLI (`sutra-mcp setup`) with shared `providers.json` (`0600` permissions):
+  - Pluggable memory providers: Built-in SQLite (default), **Brainy (local)**, **Brainy Cloud (API key — coming soon)**, Mem0, Supermemory, Zep, and custom HTTP.
+  - Optional open-loop LLM extraction (Ollama local or BYO OpenAI / Anthropic / Gemini / OpenAI-compatible) for who-owes-whom detection, due hints, reply drafts, and auto-closure when a thread is answered.
+  - Multi-provider embeddings (Ollama, OpenAI, Gemini, OpenAI-compatible).
+- CLI: `sutra-mcp setup | providers | sync | status | search | timeline | tasks | seed-demo | clear-demo`.
 - Demo data, so the tools can be tried without the Mac app.
 - Capture pauses when the screen is locked or the Mac is idle, and skips Chrome and Brave incognito windows.
 - `sutra://event/<id>` opens a capture's screenshot.
-- Tests: 39 covering the engine and the MCP server end to end over stdio. Release workflow that attaches a prebuilt `Sutra.zip`.
+- Tests: 43 covering the engine, providers/LLM/Brainy adapters, and the MCP server end to end over stdio. Release workflow that attaches a prebuilt `Sutra.zip`.
 
 ### Changed
 

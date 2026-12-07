@@ -513,8 +513,13 @@ describe("upgrade from v0.1", () => {
     old.close();
 
     const engine = new MemoryEngine(dbPath);
-    assert.equal(engine.stats().schema_version, 2);
+    assert.equal(engine.stats().schema_version, 3);
     assert.equal(engine.searchMemory("legacy").length, 1);
+    const cols = (
+      engine.db.prepare(`PRAGMA table_info(open_tasks)`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    assert.ok(cols.includes("counterparty"));
+    assert.ok(cols.includes("suggested_reply"));
     engine.close();
     new MemoryEngine(dbPath).close(); // reopening is a no-op
     fs.rmSync(dir, { recursive: true, force: true });
@@ -578,7 +583,12 @@ describe("embeddings", () => {
       assert.equal(result.mode, "keyword");
       assert.equal(result.hits.length, 1);
       assert.equal(await engine.embedMissing(5), 0);
-      assert.deepEqual(engine.embeddingStatus(), { model: "nomic-embed-text", embedded: 0, pending: 1 });
+      assert.deepEqual(engine.embeddingStatus(), {
+        provider: "ollama",
+        model: "nomic-embed-text",
+        embedded: 0,
+        pending: 1,
+      });
     } finally {
       if (prev === undefined) delete process.env.SUTRA_OLLAMA_URL;
       else process.env.SUTRA_OLLAMA_URL = prev;
@@ -632,6 +642,276 @@ describe("embeddings", () => {
     } finally {
       if (prev === undefined) delete process.env.SUTRA_OLLAMA_URL;
       else process.env.SUTRA_OLLAMA_URL = prev;
+      engine.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("supports BYO OpenAI-compatible embeddings without mixing models", async () => {
+    const http = await import("node:http");
+    let authHeader: string | undefined;
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (req.url !== "/v1/embeddings") return res.writeHead(404).end();
+        authHeader = req.headers.authorization;
+        const { input } = JSON.parse(body) as { input: string };
+        const vec = [input.includes("ocean") ? 1 : 0, input.includes("mountain") ? 1 : 0, 0.05];
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ data: [{ embedding: vec }] }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const { engine, dir } = tempEngine();
+    try {
+      const cfg = engine.providers();
+      cfg.embedding = {
+        provider: "openai",
+        base_url: `http://127.0.0.1:${port}/v1`,
+        model: "text-embedding-3-small",
+        api_key: "sk-test-secret",
+      };
+      engine.saveProviders(cfg);
+      engine.insertEvents([
+        ev({ id: "sea", ago: 120, window_title: "Notes", ocr_text: "Deep ocean waves and coral reef research" }),
+        ev({ id: "peak", ago: 60, window_title: "Notes", ocr_text: "High mountain trail map for the weekend" }),
+      ]);
+      assert.equal(await engine.embeddingAvailable(), true);
+      assert.equal(await engine.embedMissing(10), 2);
+      assert.equal(authHeader, "Bearer sk-test-secret");
+      const out = await engine.searchMemoryHybrid("ocean");
+      assert.equal(out.mode, "hybrid");
+      assert.equal(out.hits[0]?.id, "sea");
+    } finally {
+      engine.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe("providers, LLM task extraction, and Brainy local memory", () => {
+  it("persists providers.json with 0600 permissions and redacts API keys", () => {
+    const { engine, dir } = tempEngine();
+    try {
+      const cfg = engine.providers();
+      cfg.onboarding_completed = true;
+      cfg.llm = { provider: "openai", model: "gpt-4o-mini", api_key: "sk-super-secret" };
+      cfg.memory = {
+        provider: "brainy-local",
+        base_url: "http://127.0.0.1:8080",
+        tenant_id: "sutra",
+        subject_id: "siddhant",
+        api_key: "sutra:secret",
+      };
+      const file = engine.saveProviders(cfg);
+      const mode = fs.statSync(file).mode & 0o777;
+      assert.equal(mode, 0o600);
+
+      const loaded = engine.providers();
+      assert.equal(loaded.onboarding_completed, true);
+      assert.equal(loaded.llm.api_key, "sk-super-secret");
+      assert.equal(loaded.memory.provider, "brainy-local");
+
+      const pub = engine.publicProviders();
+      assert.equal(pub.llm.has_api_key, true);
+      assert.equal(pub.memory.has_api_key, true);
+      assert.equal(JSON.stringify(pub).includes("sk-super-secret"), false);
+      assert.equal(JSON.stringify(pub).includes("sutra:secret"), false);
+    } finally {
+      engine.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts structured tasks and auto-closes answered ones via LLM provider", async () => {
+    const http = await import("node:http");
+    let capturedPrompt = "";
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (req.url !== "/api/chat") return res.writeHead(404).end();
+        const parsed = JSON.parse(body) as { messages: Array<{ role: string; content: string }> };
+        capturedPrompt = parsed.messages.find((m) => m.role === "user")?.content ?? "";
+        const idMatch = capturedPrompt.match(/id=([a-f0-9]+)/);
+        const existingId = idMatch?.[1];
+        const responseJson = {
+          tasks: [
+            {
+              title: "Send updated contract to Priya",
+              kind: "commitment",
+              owner: "me",
+              counterparty: "Priya Nair",
+              due_hint: "Thursday",
+              context_snippet: "I will send the updated contract before Thursday.",
+              suggested_reply: "Hi Priya, sending over the updated contract now.",
+            },
+            {
+              title: "Waiting on Ravi for design assets",
+              kind: "waiting",
+              owner: "them",
+              counterparty: "Ravi",
+              due_hint: "Friday",
+              context_snippet: "Ravi: I'll share the final SVG assets by Friday.",
+              suggested_reply: null,
+            },
+          ],
+          close_task_ids: existingId ? [existingId] : [],
+        };
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ message: { content: JSON.stringify(responseJson) } }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const { engine, dir } = tempEngine();
+    try {
+      const cfg = engine.providers();
+      cfg.llm = {
+        provider: "ollama",
+        base_url: `http://127.0.0.1:${port}`,
+        model: "qwen2.5:3b",
+      };
+      engine.saveProviders(cfg);
+
+      // Seed an initial rule-detected task, then a later capture showing it resolved.
+      engine.insertEvents([
+        ev({
+          id: "slack-1",
+          ago: 600,
+          app_id: "com.tinyspeck.slackmacgap",
+          window_title: "#deals - Slack",
+          ocr_text: "Priya: I will send the invoice draft soon.\nMe: I'll send the deck by Friday.",
+        }),
+      ]);
+      engine.detectOpenTasks();
+      const before = engine.listOpenTasks().filter((t) => t.kind !== "system");
+      assert.ok(before.length >= 1);
+
+      engine.insertEvents([
+        ev({
+          id: "slack-2",
+          ago: 120,
+          app_id: "com.tinyspeck.slackmacgap",
+          window_title: "#deals - Slack",
+          ocr_text: "Me: Just sent the deck! Also I will send the updated contract before Thursday.\nRavi: I'll share the final SVG assets by Friday.",
+        }),
+      ]);
+
+      const sync = await engine.syncOpenTasksWithLLM();
+      assert.equal(sync.ran, true);
+      assert.equal(sync.created, 2);
+      assert.equal(sync.closed, 1);
+
+      const after = engine.listOpenTasks().filter((t) => t.kind !== "system");
+      const mine = after.find((t) => t.title.includes("updated contract"));
+      const theirs = after.find((t) => t.kind === "waiting");
+      assert.ok(mine);
+      assert.equal(mine.owner, "me");
+      assert.equal(mine.counterparty, "Priya Nair");
+      assert.equal(mine.due_hint, "Thursday");
+      assert.match(mine.suggested_reply ?? "", /updated contract/);
+      assert.equal(mine.extractor, "llm");
+      assert.ok(theirs);
+      assert.equal(theirs.owner, "them");
+    } finally {
+      engine.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("connects to Brainy (local) for health, ingest, and search, and marks Brainy Cloud coming soon", async () => {
+    const http = await import("node:http");
+    const ingested: Array<Record<string, unknown>> = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (req.url === "/healthz") {
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          return res.end("ok");
+        }
+        if (req.url === "/ingest" && req.method === "POST") {
+          ingested.push(JSON.parse(body) as Record<string, unknown>);
+          res.setHeader("Content-Type", "application/json");
+          return res.end(JSON.stringify({ ok: true, id: `b-${ingested.length}` }));
+        }
+        if (req.url?.startsWith("/memories/search")) {
+          res.setHeader("Content-Type", "application/json");
+          return res.end(
+            JSON.stringify({
+              results: [
+                {
+                  id: "mem-42",
+                  content: "Acme enterprise pricing agreed at $12k/yr",
+                  score: 0.91,
+                  observed_at: "2026-12-06T10:00:00Z",
+                },
+              ],
+            })
+          );
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const { engine, dir } = tempEngine();
+    try {
+      // 1. Brainy Cloud is marked coming soon cleanly
+      const cloudCfg = engine.providers();
+      cloudCfg.memory = { provider: "brainy-cloud" };
+      engine.saveProviders(cloudCfg);
+      const cloudHealth = await engine.testMemoryProvider();
+      assert.equal(cloudHealth.coming_soon, true);
+      assert.equal(cloudHealth.available, false);
+      const cloudSync = await engine.syncMemoryProvider(10);
+      assert.equal(cloudSync.coming_soon, true);
+
+      // 2. Brainy (local) works end to end
+      const localCfg = engine.providers();
+      localCfg.memory = {
+        provider: "brainy-local",
+        base_url: `http://127.0.0.1:${port}`,
+        tenant_id: "sutra",
+        subject_id: "siddhant",
+      };
+      engine.saveProviders(localCfg);
+
+      const health = await engine.testMemoryProvider();
+      assert.equal(health.available, true);
+      assert.equal(health.provider, "brainy-local");
+
+      engine.insertEvents([
+        ev({
+          id: "ev-b1",
+          ago: 300,
+          app_id: "com.tinyspeck.slackmacgap",
+          window_title: "#pricing - Slack",
+          ocr_text: "Acme enterprise pricing agreed at $12k/yr after legal sign-off.",
+        }),
+      ]);
+      const sync = await engine.syncMemoryProvider(10);
+      assert.equal(sync.synced, 1);
+      assert.equal(ingested.length, 1);
+      assert.equal(ingested[0]?.tenant_id, "sutra");
+      assert.equal(ingested[0]?.subject_id, "siddhant");
+      assert.equal(ingested[0]?.idempotency_key, "sutra:ev-b1");
+
+      // Second sync is idempotent via watermark
+      const sync2 = await engine.syncMemoryProvider(10);
+      assert.equal(sync2.synced, 0);
+
+      const hits = await engine.searchExternalMemory("Acme pricing", 5);
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0]?.provider, "brainy-local");
+      assert.match(hits[0]?.content ?? "", /\$12k\/yr/);
+    } finally {
       engine.close();
       fs.rmSync(dir, { recursive: true, force: true });
       await new Promise((r) => server.close(r));

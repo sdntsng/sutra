@@ -131,6 +131,7 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
         mode === "keyword"
           ? { hits: engine.searchMemory(query, filters, n), mode: "keyword" as const }
           : await engine.searchMemoryHybrid(query, filters, n);
+      const ext = await engine.searchExternalMemory(query, Math.min(5, n));
       return ok({
         mode: result.mode,
         count: result.hits.length,
@@ -144,7 +145,8 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
           relevance: h.relevance_score,
           ...(h.similar_count > 0 ? { similar_captures: h.similar_count } : {}),
         })),
-        ...(result.hits.length === 0 ? { hint: emptyHint() } : {}),
+        ...(ext.length > 0 ? { external_memories: ext } : {}),
+        ...(result.hits.length === 0 && ext.length === 0 ? { hint: emptyHint() } : {}),
       });
     })
   );
@@ -259,7 +261,10 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
         "Same list as the Sutra menu bar inbox. Heuristic: treat as suggestions.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).optional().describe("Max tasks (default 20)"),
-        kind: z.enum(["commitment", "unanswered", "meeting"]).optional().describe("Only this kind"),
+        kind: z
+          .enum(["commitment", "unanswered", "meeting", "waiting"])
+          .optional()
+          .describe("Only this kind"),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -280,6 +285,11 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
           first_seen: t.first_seen_local,
           hours_open: t.staleness_hours,
           event_id: t.event_id,
+          ...(t.counterparty ? { counterparty: t.counterparty } : {}),
+          ...(t.owner ? { owner: t.owner } : {}),
+          ...(t.due_hint ? { due_hint: t.due_hint } : {}),
+          ...(t.suggested_reply ? { suggested_reply: t.suggested_reply } : {}),
+          ...(t.extractor ? { extractor: t.extractor } : {}),
         })),
       });
     })
@@ -345,19 +355,23 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
     {
       title: "Build semantic index",
       description:
-        "Embed recent captures with the user's local Ollama so search_memory can match by meaning, " +
-        "not just exact words. Optional; does nothing unless Ollama is running on this machine.",
+        "Embed recent captures with the configured embedding provider (local Ollama or BYO OpenAI/Gemini/OpenAI-compatible) " +
+        "so search_memory can match by meaning, not just exact words. Optional; degrades cleanly to keyword search.",
       inputSchema: {
         limit: z.number().int().min(1).max(500).optional().describe("Captures to embed now (default 100)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     guarded(async ({ limit }) => {
-      const available = await engine.ollamaAvailable();
+      const statusBefore = engine.embeddingStatus();
+      const available = await engine.embeddingAvailable();
       const embedded = available ? await engine.embedMissing(limit ?? 100) : 0;
       const status = engine.embeddingStatus();
+      const ollamaOk = status.provider === "ollama" ? available : await engine.ollamaAvailable();
       return ok({
-        ollama_available: available,
+        provider: status.provider,
+        available,
+        ollama_available: ollamaOk,
         model: status.model,
         embedded_now: embedded,
         embedded_total: status.embedded,
@@ -365,10 +379,42 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
         ...(available && embedded > 0
           ? {}
           : {
-              hint: available
-                ? `Ollama is running but returned no embeddings. Run: ollama pull ${status.model}`
-                : `Ollama is not reachable. Install it from https://ollama.com, then run: ollama pull ${status.model}`,
+              hint:
+                statusBefore.provider === "none"
+                  ? "No embedding provider configured. Run `sutra-mcp setup` or configure Ollama/BYO key in Sutra Settings."
+                  : status.provider === "ollama"
+                    ? available
+                      ? `Ollama is running but returned no embeddings. Run: ollama pull ${status.model}`
+                      : `Ollama is not reachable. Install it from https://ollama.com, then run: ollama pull ${status.model}`
+                    : available
+                      ? `${status.provider} returned no embeddings for ${status.model}. Check that the model is valid.`
+                      : `${status.provider} is not reachable or missing its API key. Run \`sutra-mcp setup\` to configure.`,
             }),
+      });
+    })
+  );
+
+  server.registerTool(
+    "sync_memory",
+    {
+      title: "Sync LLM tasks and memory provider",
+      description:
+        "Run the optional configured LLM open-loop extractor (which refines tasks, distinguishes who owes whom, and auto-closes answered threads) " +
+        "and/or push newly captured screens to the configured external memory provider (such as Brainy local, Mem0, Supermemory, or Zep).",
+      inputSchema: {
+        tasks: z.boolean().optional().describe("Run LLM open-loop extraction/closure (default true)"),
+        memory: z.boolean().optional().describe("Sync captures to external memory provider (default true)"),
+        limit: z.number().int().min(1).max(200).optional().describe("Max captures to sync (default 50)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    guarded(async ({ tasks = true, memory = true, limit = 50 }) => {
+      engine.detectOpenTasks();
+      const llm = tasks ? await engine.syncOpenTasksWithLLM() : null;
+      const providerSync = memory ? await engine.syncMemoryProvider(limit) : null;
+      return ok({
+        ...(llm ? { llm_tasks: llm } : {}),
+        ...(providerSync ? { memory_provider: providerSync } : {}),
       });
     })
   );
@@ -379,7 +425,7 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
       title: "Memory status",
       description:
         "Health of the user's Sutra memory: how much is stored, when the last capture happened, " +
-        "whether capture is paused, and whether semantic search is set up. Call this when other tools return nothing.",
+        "whether capture is paused, and configured providers (memory provider, LLM extractor, embeddings). Call this when other tools return nothing.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -388,6 +434,8 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
         if (!engine.mcpEnabled()) return ok({ mcp_enabled: false, note: DISABLED });
         const s = engine.stats();
         const emb = engine.embeddingStatus();
+        const embAvail = await engine.embeddingAvailable();
+        const memHealth = await engine.testMemoryProvider();
         const stale = s.seconds_since_last_event != null && s.seconds_since_last_event > 900;
         return ok({
           version,
@@ -397,11 +445,15 @@ export function createServer(engine: MemoryEngine, version: string): McpServer {
             captures: a.count,
           })),
           semantic_search: {
-            ollama_available: await engine.ollamaAvailable(),
+            provider: emb.provider,
+            available: embAvail,
+            ollama_available: emb.provider === "ollama" ? embAvail : await engine.ollamaAvailable(),
             model: emb.model,
             embedded: emb.embedded,
             pending: emb.pending,
           },
+          memory_provider: memHealth,
+          providers: engine.publicProviders(),
           note:
             s.event_count === 0
               ? "No captures yet. Open the Sutra menu bar app and grant Screen Recording."

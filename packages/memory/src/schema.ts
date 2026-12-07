@@ -63,7 +63,12 @@ CREATE TABLE IF NOT EXISTS open_tasks (
   status TEXT NOT NULL DEFAULT 'open',
   snoozed_until REAL,
   created_at REAL NOT NULL DEFAULT (unixepoch('now')),
-  updated_at REAL NOT NULL DEFAULT (unixepoch('now'))
+  updated_at REAL NOT NULL DEFAULT (unixepoch('now')),
+  counterparty TEXT,
+  owner TEXT,
+  due_hint TEXT,
+  suggested_reply TEXT,
+  extractor TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_open_tasks_status ON open_tasks(status, updated_at DESC);
@@ -91,7 +96,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * v2: the FTS index is only rewritten when searchable text changes. The
@@ -152,11 +157,32 @@ export function openDatabase(dbPath = defaultDbPath()): Database.Database {
   return db;
 }
 
+function migrateV3(db: Database.Database): void {
+  const cols = new Set(
+    (db.prepare(`PRAGMA table_info(open_tasks)`).all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  const additions: Array<[string, string]> = [
+    ["counterparty", "TEXT"],
+    ["owner", "TEXT"],
+    ["due_hint", "TEXT"],
+    ["suggested_reply", "TEXT"],
+    ["extractor", "TEXT"],
+  ];
+  for (const [name, type] of additions) {
+    if (!cols.has(name)) {
+      db.exec(`ALTER TABLE open_tasks ADD COLUMN ${name} ${type}`);
+    }
+  }
+}
+
 function migrate(db: Database.Database): void {
   const version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (version >= SCHEMA_VERSION) return;
   db.transaction(() => {
     if (version < 2) db.exec(MIGRATION_V2);
+    if (version < 3) migrateV3(db);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }).immediate();
 }

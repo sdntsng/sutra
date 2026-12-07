@@ -15,6 +15,10 @@ enum Paths {
         supportDir.appendingPathComponent("memory.db")
     }
 
+    static var providersConfigPath: URL {
+        supportDir.appendingPathComponent("providers.json")
+    }
+
     static var screenshotsDir: URL {
         supportDir.appendingPathComponent("screenshots", isDirectory: true)
     }

@@ -76,6 +76,7 @@ describe("mcp server over stdio", () => {
       "list_open_tasks",
       "memory_status",
       "search_memory",
+      "sync_memory",
       "update_open_task",
     ]);
     for (const tool of tools) {
@@ -207,7 +208,17 @@ describe("mcp server over stdio", () => {
     assert.ok(status.event_count > 500);
     assert.equal(status.mcp_enabled, true);
     assert.equal(status.semantic_search.ollama_available, false);
+    assert.equal(status.providers.memory.provider, "local");
+    assert.equal(status.providers.llm.provider, "none");
+    assert.equal(status.providers.llm.has_api_key, false);
+    assert.equal(status.memory_provider.available, true);
     assert.match(status.version, /^\d+\.\d+\.\d+$/);
+
+    const synced = (await call("sync_memory", {})).json();
+    assert.equal(synced.llm_tasks.provider, "none");
+    assert.equal(synced.llm_tasks.ran, false);
+    assert.equal(synced.memory_provider.provider, "local");
+    assert.equal(synced.memory_provider.synced, 0);
   });
 
   it("embed_recent_memory explains itself when Ollama is absent", async () => {
@@ -235,6 +246,7 @@ describe("mcp server over stdio", () => {
         ["list_open_tasks", {}],
         ["list_day_summaries", {}],
         ["get_event", { id: "with-shot" }],
+        ["sync_memory", {}],
       ] as const) {
         const res = await call(name, args);
         assert.equal(res.result.isError, true, name);
