@@ -78,7 +78,8 @@ function defaultModelFor(provider: LlmProviderKind): string {
 export function resolveLlmConfig(opts?: LlmTaskOptions): Required<Pick<LlmProviderConfig, "provider" | "base_url" | "model">> & { api_key?: string } {
   const cfg = loadProviderConfig(opts?.dataDir).llm;
   const provider = opts?.provider ?? cfg.provider;
-  const base_url = (opts?.baseUrl ?? cfg.base_url ?? defaultUrlFor(provider)).replace(/\/+$/, "");
+  const base_url = (provider === "openrouter" ? defaultUrlFor(provider) :
+    opts?.baseUrl ?? cfg.base_url ?? defaultUrlFor(provider)).replace(/\/+$/, "");
   const model = opts?.model ?? cfg.model ?? defaultModelFor(provider);
   const api_key = opts?.apiKey ?? cfg.api_key;
   return { provider, base_url, model, api_key };
@@ -120,8 +121,9 @@ export async function testLlmConnection(opts?: LlmTaskOptions): Promise<{
       };
     }
   }
-  if ((cfg.provider === "openai" || cfg.provider === "anthropic" || cfg.provider === "gemini") && !cfg.api_key) {
-    return { ok: false, provider: cfg.provider, model: cfg.model, detail: "API key missing" };
+  if (LLM_PROVIDERS.find((p) => p.id === cfg.provider)?.needsApiKey && !cfg.api_key) {
+    return { ok: false, provider: cfg.provider, model: cfg.model,
+      detail: cfg.provider === "openrouter" ? "Mac browser sign-in uses Keychain. Set SUTRA_LLM_API_KEY for the CLI." : "API key missing" };
   }
   const reply = await callLlm(
     cfg,
@@ -165,7 +167,7 @@ async function callLlm(
       return data.message?.content ?? null;
     }
 
-    if (cfg.provider === "openai" || cfg.provider === "openai-compatible") {
+    if (cfg.provider === "openai" || cfg.provider === "openai-compatible" || cfg.provider === "openrouter") {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (cfg.api_key) headers.Authorization = `Bearer ${cfg.api_key}`;
       const url = cfg.base_url.endsWith("/chat/completions")
@@ -176,7 +178,6 @@ async function callLlm(
         headers,
         body: JSON.stringify({
           model: cfg.model,
-          temperature: 0.1,
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: systemPrompt },
@@ -316,10 +317,7 @@ export async function extractOpenTasksWithLLM(
       closed: 0,
     };
   }
-  if (
-    (cfg.provider === "openai" || cfg.provider === "anthropic" || cfg.provider === "gemini") &&
-    !cfg.api_key
-  ) {
+  if (LLM_PROVIDERS.find((p) => p.id === cfg.provider)?.needsApiKey && !cfg.api_key) {
     return {
       provider: cfg.provider,
       model: cfg.model,
@@ -327,7 +325,8 @@ export async function extractOpenTasksWithLLM(
       threads_scanned: 0,
       created: 0,
       closed: 0,
-      error: `${cfg.provider} API key is not configured.`,
+      error: cfg.provider === "openrouter" ? "Mac browser sign-in uses Keychain. Set SUTRA_LLM_API_KEY for the CLI." :
+        `${cfg.provider} API key is not configured.`,
     };
   }
 

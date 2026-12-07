@@ -59,6 +59,14 @@ export const LLM_PROVIDERS: readonly ProviderOption<LlmProviderKind>[] = [
     needsApiKey: true,
   },
   {
+    id: "openrouter",
+    label: "OpenRouter",
+    description: "Browser sign-in in the Mac app. Set SUTRA_LLM_API_KEY to use OpenRouter from the CLI.",
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "openai/gpt-4o-mini",
+    needsApiKey: true,
+  },
+  {
     id: "openai-compatible",
     label: "OpenAI-compatible (OpenRouter, Groq, LM Studio…)",
     description: "Any server speaking /v1/chat/completions.",

@@ -134,6 +134,7 @@ export type LlmProviderKind =
   | "openai"
   | "anthropic"
   | "gemini"
+  | "openrouter"
   | "openai-compatible";
 
 export type EmbeddingProviderKind =

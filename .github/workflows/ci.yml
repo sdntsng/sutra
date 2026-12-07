@@ -40,6 +40,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Run Swift tests
+        working-directory: apps/mac
+        run: swift test
+
       - name: Build Sutra.app
         working-directory: apps/mac
         run: ./Scripts/build-app.sh --zip

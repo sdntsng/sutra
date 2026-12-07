@@ -6,7 +6,6 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var screen = PermissionsHelper.screenRecordingStatus()
     @State private var memoryTestResult: String?
-    @State private var llmTestResult: String?
     @State private var copiedMcp = false
 
     private let totalSteps = 4
@@ -236,76 +235,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("3. Open-loop LLM & embeddings (optional)")
                 .font(.system(size: 13, weight: .semibold))
-            Text("Keep built-in rules & keyword search for zero setup, or enable local Ollama / your own API key for smarter task extraction, auto-closure on reply, and semantic search.")
+            Text("Choose how Sutra analyzes open loops and configures semantic search for MCP. The default uses built-in rules and keyword search.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Open-loop task intelligence")
                     .font(.system(size: 11, weight: .semibold))
-                Picker("Open-loop LLM", selection: Binding(
-                    get: { appState.providerConfig.llm.provider },
-                    set: { next in
-                        appState.providerConfig.llm.provider = next
-                        appState.providerConfig.llm.baseUrl = next.defaultBaseUrl
-                        appState.providerConfig.llm.model = next.defaultModel
-                        llmTestResult = nil
-                    }
-                )) {
-                    ForEach(LlmProviderKind.allCases) { p in
-                        Text(p.label).tag(p)
-                    }
-                }
-                .labelsHidden()
+                LLMProviderControls()
 
-                if appState.providerConfig.llm.provider != .none {
-                    TextField(
-                        "Model",
-                        text: Binding(
-                            get: { appState.providerConfig.llm.model ?? appState.providerConfig.llm.provider.defaultModel },
-                            set: { appState.providerConfig.llm.model = $0 }
-                        )
-                    )
-                    .textFieldStyle(.roundedBorder)
-
-                    if appState.providerConfig.llm.provider == .ollama || appState.providerConfig.llm.provider == .openaiCompatible {
-                        TextField(
-                            "Base URL",
-                            text: Binding(
-                                get: { appState.providerConfig.llm.baseUrl ?? appState.providerConfig.llm.provider.defaultBaseUrl },
-                                set: { appState.providerConfig.llm.baseUrl = $0 }
-                            )
-                        )
-                        .textFieldStyle(.roundedBorder)
-                    }
-
-                    if appState.providerConfig.llm.provider.needsApiKey || appState.providerConfig.llm.provider == .openaiCompatible {
-                        SecureField(
-                            "API key",
-                            text: Binding(
-                                get: { appState.providerConfig.llm.apiKey ?? "" },
-                                set: { appState.providerConfig.llm.apiKey = $0.isEmpty ? nil : $0 }
-                            )
-                        )
-                        .textFieldStyle(.roundedBorder)
-                    }
-
-                    if appState.providerConfig.llm.provider == .ollama {
-                        HStack {
-                            Button("Test Ollama") {
-                                let base = appState.providerConfig.llm.baseUrl
-                                let model = appState.providerConfig.llm.model
-                                Task {
-                                    let res = await ProviderHealthChecker.testOllama(baseUrl: base, model: model)
-                                    await MainActor.run { llmTestResult = res.message }
-                                }
-                            }
-                            if let msg = llmTestResult {
-                                Text(msg).font(.system(size: 10)).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
             }
             .padding(10)
             .background(Color.secondary.opacity(0.06))

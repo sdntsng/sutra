@@ -23,6 +23,10 @@ enum Paths {
         supportDir.appendingPathComponent("screenshots", isDirectory: true)
     }
 
+    static var diagnosticsPath: URL {
+        supportDir.appendingPathComponent("diagnostics.log")
+    }
+
     static func ensureDirectories() {
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: screenshotsDir, withIntermediateDirectories: true)
@@ -31,7 +35,7 @@ enum Paths {
     /// True only for files inside our own screenshots folder. Paths come back
     /// out of the database, so never delete or open anything that is not ours.
     static func isScreenshot(_ path: String) -> Bool {
-        let root = screenshotsDir.standardizedFileURL.path + "/"
-        return URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(root)
+        let root = screenshotsDir.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root)
     }
 }

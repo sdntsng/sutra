@@ -16,6 +16,7 @@ struct MemoryEventRecord {
 
 struct OpenTaskRow: Identifiable, Equatable {
     let id: String
+    let eventID: String?
     let title: String
     let source: String?
     let appId: String?
@@ -53,4 +54,17 @@ struct ScanEvent {
     let ocrText: String?
     let transcript: String?
     let url: String?
+}
+
+struct CaptureHistoryRow: Identifiable {
+    let event: ScanEvent
+    let screenshotPath: String?
+
+    var id: String { event.id }
+
+    var savedScreenshot: URL? {
+        guard let screenshotPath, Paths.isScreenshot(screenshotPath),
+              FileManager.default.fileExists(atPath: screenshotPath) else { return nil }
+        return URL(fileURLWithPath: screenshotPath)
+    }
 }

@@ -37,7 +37,7 @@ Environment:
                           (default: ~/Library/Application Support/Sutra)
   SUTRA_MEMORY_PROVIDER   local | brainy-local | mem0 | supermemory | zep | custom
   SUTRA_BRAINY_URL        Local Brainy URL (default http://127.0.0.1:8080)
-  SUTRA_LLM_PROVIDER      none | ollama | openai | anthropic | gemini | openai-compatible
+  SUTRA_LLM_PROVIDER      none | ollama | openai | anthropic | gemini | openrouter | openai-compatible
   SUTRA_EMBED_PROVIDER    none | ollama | openai | gemini | openai-compatible
   SUTRA_OLLAMA_URL        Ollama base URL (default http://127.0.0.1:11434)
   SUTRA_EMBED_MODEL       Embedding model (default nomic-embed-text)
@@ -139,14 +139,17 @@ async function runSetupWizard(engine: MemoryEngine): Promise<number> {
       cfg.llm.provider
     );
     const llmMeta = LLM_PROVIDERS.find((p) => p.id === llmId);
+    if (cfg.llm.provider !== llmId) delete cfg.llm.api_key;
     cfg.llm.provider = llmId;
     if (llmId !== "none") {
-      cfg.llm.base_url = await ask(
+      cfg.llm.base_url = llmId === "openrouter" ? llmMeta?.defaultBaseUrl : await ask(
         "LLM base URL",
         llmMeta?.defaultBaseUrl ?? cfg.llm.base_url ?? ""
       );
       cfg.llm.model = await ask("LLM model", llmMeta?.defaultModel ?? cfg.llm.model ?? "");
-      if (llmMeta?.needsApiKey || llmId === "openai-compatible") {
+      if (llmId === "openrouter") {
+        print("To use OpenRouter from this CLI, set SUTRA_LLM_API_KEY in your environment.");
+      } else if (llmMeta?.needsApiKey || llmId === "openai-compatible") {
         const key = await ask("LLM API key (leave blank to use env var or keep existing)", "");
         if (key) cfg.llm.api_key = key;
       }

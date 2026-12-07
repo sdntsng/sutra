@@ -38,8 +38,29 @@ final class AppState: ObservableObject {
     @Published var providerConfig: ProviderConfig {
         didSet {
             if didFinishInit { ProviderConfigStore.save(providerConfig) }
+            if oldValue.llm != providerConfig.llm {
+                if oldValue.llm.provider != providerConfig.llm.provider ||
+                    oldValue.llm.baseUrl != providerConfig.llm.baseUrl ||
+                    oldValue.llm.apiKey != providerConfig.llm.apiKey {
+                    remoteAnalysisEnabled = false
+                }
+                cancelAnalysis()
+                modelNote = nil
+            }
         }
     }
+    @Published var remoteAnalysisEnabled = UserDefaults.standard.bool(forKey: "remoteAnalysisEnabled") {
+        didSet {
+            UserDefaults.standard.set(remoteAnalysisEnabled, forKey: "remoteAnalysisEnabled")
+            if !remoteAnalysisEnabled { cancelAnalysis() }
+        }
+    }
+    @Published private(set) var modelNote: String?
+    @Published private(set) var modelTestRunning = false
+    @Published private(set) var openRouterConnected = false
+    @Published private(set) var openRouterAuthorizing = false
+    @Published private(set) var openRouterMessage: String?
+    @Published private(set) var openRouterExchanging = false
     @Published var showOnboarding: Bool
     @Published var openTasks: [OpenTaskRow] = []
     @Published var lastCaptureAt: Date?
@@ -49,10 +70,15 @@ final class AppState: ObservableObject {
 
     let memory = MemoryStore()
     let capture = CaptureService()
+    let diagnostics = Diagnostics()
 
     private var housekeeping: Timer?
+    private var scanTimer: Timer?
     private var capturesSinceScan = 0
     private var didFinishInit = false
+    private var modelScan: Task<Void, Never>?
+    private var nextModelScan = Date.distantPast
+    private var authorization: OpenRouterConnection?
 
     private init() {
         self.isCapturePaused = Defaults.isCapturePaused
@@ -80,9 +106,11 @@ final class AppState: ObservableObject {
             providerConfig.onboardingCompleted = true
         }
         showOnboarding = false
+        refreshOpenTasks()
     }
 
     func openOnboarding() {
+        cancelAnalysis()
         showOnboarding = true
     }
 
@@ -91,6 +119,8 @@ final class AppState: ObservableObject {
         memory.setSetting("capture_paused", isCapturePaused ? "1" : "0")
         memory.setSetting("mcp_enabled", mcpEnabled ? "1" : "0")
         launchAtLogin = LoginItem.isEnabled
+        diagnostics.record("App", "Started Sutra")
+        if providerConfig.llm.provider == .openRouter { updateOpenRouterConnection() }
 
         eventCount = memory.eventCount()
         memory.ensureWelcomeTask()
@@ -100,15 +130,20 @@ final class AppState: ObservableObject {
         housekeeping = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.runHousekeeping() }
         }
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshOpenTasks() }
+        }
         if !isCapturePaused {
             startCapture()
         }
     }
 
     func startCapture() {
+        guard !openRouterAuthorizing else { return }
         if isCapturePaused { isCapturePaused = false }
         lastError = nil
         captureNote = nil
+        diagnostics.record("Capture", "Started capture loop")
         capture.start(
             settings: { [weak self] in
                 CaptureSettings(
@@ -118,7 +153,7 @@ final class AppState: ObservableObject {
                 )
             },
             onResult: { [weak self] result in
-                self?.handle(result)
+                self?.handle(result) ?? false
             }
         )
     }
@@ -126,14 +161,16 @@ final class AppState: ObservableObject {
     func pauseCapture() {
         if !isCapturePaused { isCapturePaused = true }
         capture.stop()
+        diagnostics.record("Capture", "Paused capture")
     }
 
-    private func handle(_ result: CaptureResult) {
+    private func handle(_ result: CaptureResult) -> Bool {
         // A result can still arrive from the pass that was running when the
         // user hit pause. Paused means nothing more is written.
-        guard !isCapturePaused else { return }
+        guard !isCapturePaused else { return false }
         switch result {
         case .skipped(let note):
+            if captureNote != note { diagnostics.record("Capture", note ?? "Skipped") }
             captureNote = note
             lastError = nil
         case .unchanged(let eventId, let at):
@@ -141,18 +178,22 @@ final class AppState: ObservableObject {
             lastCaptureAt = Date()
             captureNote = nil
             lastError = nil
-        case .captured(let event):
+        case .captured(let event, let ocrFailed, let screenshotFailed):
             if memory.insert(event) {
                 eventCount += 1
+                if ocrFailed { diagnostics.record("OCR", "Text recognition failed on a saved capture") }
+                if screenshotFailed { diagnostics.record("Capture", "Could not save JPEG; capture metadata was saved") }
+                if captureNote != nil || lastError != nil { diagnostics.record("Capture", "Saved a capture after interruption") }
                 if providerConfig.memory.provider == .brainyLocal {
                     let memCfg = providerConfig.memory
                     Task.detached(priority: .utility) {
                         await BrainyLocalSyncer.push(event: event, config: memCfg)
                     }
                 }
-            } else if let path = event.screenshotPath {
-                // Do not leave an image on disk that the database knows nothing about.
-                try? FileManager.default.removeItem(atPath: path)
+            } else {
+                diagnostics.record("Storage", "Could not write a capture to SQLite")
+                lastError = "Could not save capture"
+                return false
             }
             lastCaptureAt = Date()
             captureNote = nil
@@ -163,8 +204,10 @@ final class AppState: ObservableObject {
                 refreshOpenTasks()
             }
         case .failed(let message):
+            if lastError != message { diagnostics.record("Capture", message) }
             lastError = message
         }
+        return true
     }
 
     private func runHousekeeping() {
@@ -173,9 +216,10 @@ final class AppState: ObservableObject {
         refreshOpenTasks()
     }
 
-    func refreshOpenTasks() {
-        memory.detectOpenTasks()
+    func refreshOpenTasks(forceModel: Bool = false) {
+        if let summary = memory.detectOpenTasks() { diagnostics.record("Rules", summary) }
         openTasks = memory.listOpenTasks()
+        scanWithModel(force: forceModel)
     }
 
     func dismissTask(_ id: String) {
@@ -198,12 +242,210 @@ final class AppState: ObservableObject {
         // Restart the loop so it cannot extend a capture that no longer exists.
         let wasRunning = !isCapturePaused
         capture.stop()
+        cancelAnalysis()
         memory.forget(since: since)
+        if since == nil { diagnostics.clear() }
         eventCount = memory.eventCount()
         lastCaptureAt = nil
         if since == nil { memory.ensureWelcomeTask() }
         openTasks = memory.listOpenTasks()
         if wasRunning { startCapture() }
+    }
+
+    var modelNeedsRemoteConsent: Bool {
+        let config = providerConfig.llm
+        if config.provider == .none { return false }
+        let host = URL(string: config.baseUrl ?? config.provider.defaultBaseUrl)?.host?.lowercased()
+        let localHosts = ["127.0.0.1", "localhost", "[::1]", "::1"]
+        return config.provider != .ollama && config.provider != .openaiCompatible ||
+            !localHosts.contains(host ?? "")
+    }
+
+    func selectModelProvider(_ provider: LlmProviderKind) {
+        guard provider != providerConfig.llm.provider else { return }
+        cancelOpenRouterConnection()
+        providerConfig.llm = LlmProviderConfig(provider: provider, baseUrl: provider.defaultBaseUrl,
+                                              model: provider.defaultModel)
+        if provider == .openRouter { updateOpenRouterConnection() }
+    }
+
+    private func configuredModel() throws -> LLMAnalysis {
+        let config = providerConfig.llm
+        let key = config.provider == .openRouter ? try OpenRouterConnection.savedKey() : config.apiKey
+        if config.provider.needsApiKey && (key?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            throw LLMAnalysisError.missingKey
+        }
+        return LLMAnalysis(config: config, key: key)
+    }
+
+    func testModel() async {
+        guard !modelTestRunning else { return }
+        modelTestRunning = true
+        defer { modelTestRunning = false }
+        let config = providerConfig.llm
+        do {
+            try await configuredModel().test()
+            guard config == providerConfig.llm else { return }
+            modelNote = "Connection test passed"
+        } catch {
+            guard config == providerConfig.llm else { return }
+            modelNote = "Connection test failed. \(modelError(error))"
+        }
+        if let modelNote { diagnostics.record("LLM", "\(config.provider.rawValue) · \(modelNote)") }
+    }
+
+    private func scanWithModel(force: Bool) {
+        let config = providerConfig.llm
+        guard !showOnboarding, !openRouterAuthorizing, config.provider != .none,
+              modelScan == nil, force || Date() >= nextModelScan else { return }
+        guard !modelNeedsRemoteConsent || remoteAnalysisEnabled else {
+            if force { modelNote = "Enable remote analysis in Settings to use this provider on captures." }
+            return
+        }
+        nextModelScan = Date().addingTimeInterval(60)
+        let analysis: LLMAnalysis
+        do {
+            analysis = try configuredModel()
+        } catch {
+            modelNote = modelError(error)
+            diagnostics.record("LLM", "\(config.provider.rawValue) · \(modelError(error))")
+            return
+        }
+        modelScan = Task {
+            defer { if !Task.isCancelled { modelScan = nil } }
+            await analyzeCaptures(using: analysis, reportEmpty: force)
+        }
+    }
+
+    private func analyzeCaptures(using analysis: LLMAnalysis, reportEmpty: Bool) async {
+        let floor = Date().timeIntervalSince1970 - 3600
+        let watermark = memory.setting(MemoryStore.modelWatermarkKey).flatMap(Double.init) ?? floor
+        let captures = memory.modelCaptures(since: max(floor, watermark))
+        var index = 0
+        var scanned = 0
+        while index < captures.count && scanned < 3 && !Task.isCancelled {
+            let event = captures[index]
+            index += 1
+            guard let thread = LLMAnalysis.thread(for: event), (event.ocrText?.count ?? 0) >= 20 else {
+                if !saveModelProgress(event.timestampStart) { return }
+                continue
+            }
+            var samples = [event]
+            while index < captures.count, LLMAnalysis.thread(for: captures[index]) == thread, samples.count < 6 {
+                samples.append(captures[index])
+                index += 1
+            }
+            let latest = samples[samples.count - 1]
+            let existing = memory.modelTasks(for: latest, since: floor - 47 * 3600)
+            do {
+                let result = try await analysis.extract(events: samples, existing: existing)
+                guard !Task.isCancelled else { return }
+                guard let counts = memory.applyModelResult(result, to: latest, existing: existing) else {
+                    modelNote = "Could not save model analysis"
+                    diagnostics.record("Storage", "Could not save model analysis")
+                    return
+                }
+                let summary = "\(samples.count) captures analyzed · \(result.tasks.count) proposals · \(counts.created) new · \(counts.closed) closed"
+                modelNote = summary
+                diagnostics.record("LLM", "\(analysis.config.provider.rawValue) · \(summary)")
+                scanned += 1
+                openTasks = memory.listOpenTasks()
+                if !saveModelProgress(latest.timestampStart) { return }
+            } catch {
+                guard !Task.isCancelled else { return }
+                nextModelScan = Date().addingTimeInterval(300)
+                modelNote = "\(modelError(error)). Built-in rules still ran."
+                diagnostics.record("LLM", "\(analysis.config.provider.rawValue) · \(modelError(error))")
+                return
+            }
+        }
+        if scanned == 0, reportEmpty {
+            let summary = "No new eligible captures in this pass (\(captures.count) checked)"
+            modelNote = summary
+            diagnostics.record("LLM", summary)
+        }
+    }
+
+    private func saveModelProgress(_ timestamp: Double) -> Bool {
+        guard memory.setSetting(MemoryStore.modelWatermarkKey, String(timestamp)) else {
+            diagnostics.record("Storage", "Could not save model scan progress")
+            return false
+        }
+        return true
+    }
+
+    private func modelError(_ error: Error) -> String {
+        (error as? LLMAnalysisError)?.errorDescription ??
+            (error as? OpenRouterConnection.ConnectionError)?.errorDescription ??
+            "Provider response could not be read"
+    }
+
+    private func cancelAnalysis() {
+        modelScan?.cancel()
+        modelScan = nil
+        nextModelScan = .distantPast
+    }
+
+    func beginOpenRouterConnection() {
+        do {
+            let pending = try OpenRouterConnection()
+            pauseCapture()
+            cancelAnalysis()
+            authorization = pending
+            openRouterAuthorizing = true
+            openRouterMessage = nil
+            if !NSWorkspace.shared.open(pending.authorizationURL) {
+                cancelOpenRouterConnection()
+                openRouterMessage = "Could not open the browser"
+            }
+        } catch {
+            openRouterMessage = modelError(error)
+        }
+    }
+
+    func finishOpenRouterConnection(code: String) async {
+        guard let authorization, !openRouterExchanging else { return }
+        openRouterExchanging = true
+        defer { openRouterExchanging = false }
+        do {
+            let key = try await authorization.exchange(code)
+            guard openRouterAuthorizing, providerConfig.llm.provider == .openRouter else { return }
+            try OpenRouterConnection.saveKey(key)
+            openRouterConnected = true
+            remoteAnalysisEnabled = false
+            cancelOpenRouterConnection()
+            openRouterMessage = "Signed in. Resume capture when you’re ready."
+            diagnostics.record("LLM", "OpenRouter sign-in completed")
+        } catch {
+            guard openRouterAuthorizing else { return }
+            openRouterMessage = modelError(error)
+        }
+    }
+
+    func cancelOpenRouterConnection() {
+        authorization = nil
+        openRouterAuthorizing = false
+        openRouterMessage = nil
+    }
+
+    func disconnectOpenRouter() {
+        do {
+            try OpenRouterConnection.disconnect()
+            openRouterConnected = false
+            remoteAnalysisEnabled = false
+            openRouterMessage = "Disconnected on this Mac"
+        } catch {
+            openRouterMessage = modelError(error)
+        }
+    }
+
+    private func updateOpenRouterConnection() {
+        do {
+            openRouterConnected = try OpenRouterConnection.savedKey() != nil
+        } catch {
+            openRouterConnected = false
+            openRouterMessage = modelError(error)
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

@@ -66,6 +66,7 @@ enum LlmProviderKind: String, CaseIterable, Codable, Identifiable {
     case openai = "openai"
     case anthropic = "anthropic"
     case gemini = "gemini"
+    case openRouter = "openrouter"
     case openaiCompatible = "openai-compatible"
 
     var id: String { rawValue }
@@ -77,6 +78,7 @@ enum LlmProviderKind: String, CaseIterable, Codable, Identifiable {
         case .openai: return "OpenAI (BYO key)"
         case .anthropic: return "Anthropic (BYO key)"
         case .gemini: return "Google Gemini (BYO key)"
+        case .openRouter: return "OpenRouter (browser sign-in)"
         case .openaiCompatible: return "OpenAI-compatible"
         }
     }
@@ -87,6 +89,7 @@ enum LlmProviderKind: String, CaseIterable, Codable, Identifiable {
         case .openai: return "https://api.openai.com/v1"
         case .anthropic: return "https://api.anthropic.com"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta"
+        case .openRouter: return "https://openrouter.ai/api/v1"
         case .openaiCompatible: return "http://127.0.0.1:1234/v1"
         }
     }
@@ -97,11 +100,12 @@ enum LlmProviderKind: String, CaseIterable, Codable, Identifiable {
         case .openai: return "gpt-4o-mini"
         case .anthropic: return "claude-haiku-4-5-20251001"
         case .gemini: return "gemini-2.5-flash"
+        case .openRouter: return "openai/gpt-4o-mini"
         case .openaiCompatible: return "local-model"
         }
     }
 
-    var needsApiKey: Bool { self == .openai || self == .anthropic || self == .gemini }
+    var needsApiKey: Bool { self == .openai || self == .anthropic || self == .gemini || self == .openRouter }
 }
 
 enum EmbeddingProviderKind: String, CaseIterable, Codable, Identifiable {
@@ -282,32 +286,6 @@ enum ProviderHealthChecker {
         }
     }
 
-    static func testOllama(baseUrl: String?, model: String?) async -> (ok: Bool, message: String) {
-        let base = (baseUrl ?? "http://127.0.0.1:11434").trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard let url = URL(string: "\(base)/api/tags") else {
-            return (false, "Invalid Ollama URL.")
-        }
-        let req = URLRequest(url: url, timeoutInterval: 3)
-        do {
-            let (data, res) = try await URLSession.shared.data(for: req)
-            guard let http = res as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return (false, "Ollama responded with an error at \(base).")
-            }
-            let target = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !target.isEmpty,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let models = json["models"] as? [[String: Any]] {
-                let names = models.compactMap { $0["name"] as? String }
-                if names.contains(where: { $0 == target || $0.hasPrefix("\(target):") }) {
-                    return (true, "Ollama ready with \(target).")
-                }
-                return (true, "Ollama reachable. Run: ollama pull \(target)")
-            }
-            return (true, "Ollama reachable at \(base).")
-        } catch {
-            return (false, "Ollama not reachable at \(base).")
-        }
-    }
 }
 
 /// Optional live ingest push to local Brainy when selected as the memory provider.

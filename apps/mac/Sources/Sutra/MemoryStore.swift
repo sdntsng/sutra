@@ -9,6 +9,7 @@ final class MemoryStore {
 
     private static let schemaVersion = 3
     private static let watermarkKey = "tasks_scan_ts"
+    static let modelWatermarkKey = "mac_llm_tasks_scan_ts"
 
     private enum Value {
         case text(String?)
@@ -16,10 +17,10 @@ final class MemoryStore {
         case int(Int)
     }
 
-    init() {
-        Paths.ensureDirectories()
+    init(database: URL? = nil) {
+        if database == nil { Paths.ensureDirectories() }
         let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
-        if sqlite3_open_v2(Paths.dbPath.path, &db, flags, nil) != SQLITE_OK {
+        if sqlite3_open_v2((database ?? Paths.dbPath).path, &db, flags, nil) != SQLITE_OK {
             db = nil
         }
         // The MCP server writes to the same file from another process.
@@ -198,6 +199,44 @@ final class MemoryStore {
         query("SELECT screenshot_path FROM events WHERE id = ?;", [.text(eventId)]) { columnText($0, 0) }.first
     }
 
+    func recentCaptures(limit: Int = 100, before: CaptureHistoryRow? = nil) -> [CaptureHistoryRow] {
+        let anchor = before?.event.timestampStart ?? Double.greatestFiniteMagnitude
+        return query(
+            """
+            SELECT id, timestamp_start, timestamp_end, source, app_id, window_title, ocr_text, transcript, url, screenshot_path
+            FROM events WHERE (timestamp_start, id) < (?, ?)
+            ORDER BY timestamp_start DESC, id DESC LIMIT ?;
+            """, [.double(anchor), .text(before?.id ?? ""), .int(limit)], readCapture
+        )
+    }
+
+    func capture(id: String) -> CaptureHistoryRow? {
+        query(
+            """
+            SELECT id, timestamp_start, timestamp_end, source, app_id, window_title, ocr_text, transcript, url, screenshot_path
+            FROM events WHERE id = ?;
+            """, [.text(id)], readCapture
+        ).first
+    }
+
+    private func readCapture(_ stmt: OpaquePointer?) -> CaptureHistoryRow? {
+        guard let id = columnText(stmt, 0) else { return nil }
+        return CaptureHistoryRow(
+            event: ScanEvent(
+                id: id,
+                timestampStart: sqlite3_column_double(stmt, 1),
+                timestampEnd: sqlite3_column_double(stmt, 2),
+                source: columnText(stmt, 3) ?? "screen",
+                appId: columnText(stmt, 4),
+                windowTitle: columnText(stmt, 5),
+                ocrText: columnText(stmt, 6),
+                transcript: columnText(stmt, 7),
+                url: columnText(stmt, 8)
+            ),
+            screenshotPath: columnText(stmt, 9)
+        )
+    }
+
     // MARK: - Retention and deletion
 
     /// Drops events older than `days`, with their screenshots and embeddings.
@@ -248,6 +287,7 @@ final class MemoryStore {
         if since == nil {
             exec("DELETE FROM open_tasks;")
             run("DELETE FROM settings WHERE key = ?;", [.text(Self.watermarkKey)])
+            run("DELETE FROM settings WHERE key = ?;", [.text(Self.modelWatermarkKey)])
         }
         exec("COMMIT;")
         removeFiles(doomed)
@@ -277,7 +317,8 @@ final class MemoryStore {
         query("SELECT value FROM settings WHERE key = ?;", [.text(key)]) { columnText($0, 0) }.first
     }
 
-    func setSetting(_ key: String, _ value: String) {
+    @discardableResult
+    func setSetting(_ key: String, _ value: String) -> Bool {
         run(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
             [.text(key), .text(value)]
@@ -306,7 +347,7 @@ final class MemoryStore {
         return query(
             """
             SELECT id, title, source, app_id, context_snippet, kind, created_at, status,
-                   counterparty, owner, due_hint, suggested_reply, extractor
+                   counterparty, owner, due_hint, suggested_reply, extractor, event_id
             FROM open_tasks
             WHERE status = 'open'
             ORDER BY created_at DESC
@@ -316,6 +357,7 @@ final class MemoryStore {
         ) { stmt in
             OpenTaskRow(
                 id: columnText(stmt, 0) ?? UUID().uuidString,
+                eventID: columnText(stmt, 13),
                 title: columnText(stmt, 1) ?? "",
                 source: columnText(stmt, 2),
                 appId: columnText(stmt, 3),
@@ -357,7 +399,7 @@ final class MemoryStore {
     }
 
     /// Scan events captured since the last scan (by either process) for open loops.
-    func detectOpenTasks(lookbackHours: Double = 72) {
+    func detectOpenTasks(lookbackHours: Double = 72) -> String? {
         let now = Date().timeIntervalSince1970
         let watermark = setting(Self.watermarkKey).flatMap { Double($0) } ?? 0
         let since = max(now - lookbackHours * 3600, watermark)
@@ -384,13 +426,18 @@ final class MemoryStore {
                 url: columnText(stmt, 8)
             )
         }
-        guard let latest = events.last?.timestampStart else { return }
+        guard let latest = events.last?.timestampStart else { return nil }
 
-        exec("BEGIN IMMEDIATE;")
+        guard exec("BEGIN IMMEDIATE;") else { return "Could not start the rules database update" }
+        var committed = false
+        defer { if !committed { exec("ROLLBACK;") } }
+        var added = 0
+        var matches = 0
         for event in events {
             let seenEnd = max(event.timestampEnd, event.timestampStart)
             for candidate in OpenLoopDetector.candidates(for: event) {
-                run(
+                matches += 1
+                guard run(
                     """
                     INSERT INTO open_tasks (
                       id, event_id, title, source, app_id, context_snippet, kind,
@@ -404,11 +451,14 @@ final class MemoryStore {
                         .text(candidate.holdUntil == nil ? "open" : "snoozed"), .double(candidate.holdUntil),
                         .double(event.timestampStart), .double(seenEnd),
                     ]
-                )
-                guard sqlite3_changes(db) == 0 else { continue }
+                ) else { return "Could not write a rule match" }
+                if sqlite3_changes(db) > 0 {
+                    added += 1
+                    continue
+                }
                 // Seen again. For meetings keep pushing "it's over" out while
                 // the detector, not the user, is the one holding the task back.
-                run(
+                guard run(
                     """
                     UPDATE open_tasks SET
                       updated_at = MAX(updated_at, ?),
@@ -421,11 +471,103 @@ final class MemoryStore {
                     WHERE id = ? AND status IN ('open', 'snoozed');
                     """,
                     [.double(seenEnd), .text(event.id), .double(candidate.holdUntil ?? 0), .text(candidate.id)]
-                )
+                ) else { return "Could not update a repeated rule match" }
             }
         }
-        setSetting(Self.watermarkKey, String(latest))
-        exec("COMMIT;")
+        guard setSetting(Self.watermarkKey, String(latest)), exec("COMMIT;") else {
+            return "Could not commit the rules scan"
+        }
+        committed = true
+        return "\(events.count) captures checked, \(matches) rule matches, \(added) new tasks (including held tasks)"
+    }
+
+    // MARK: - Model analysis
+
+    func modelCaptures(since: Double) -> [ScanEvent] {
+        query(
+            """
+            SELECT id, timestamp_start, timestamp_end, source, app_id, window_title, ocr_text, transcript, url, screenshot_path
+            FROM events WHERE timestamp_start > ? AND source IN ('screen', 'browser', 'chat', 'call')
+            ORDER BY timestamp_start ASC, id ASC LIMIT 120;
+            """, [.double(since)], readCapture
+        ).map(\.event)
+    }
+
+    func modelTasks(for event: ScanEvent, since: Double) -> [LLMAnalysis.Existing] {
+        query(
+            """
+            SELECT t.id, t.title
+            FROM open_tasks t JOIN events e ON e.id = t.event_id
+            WHERE t.status IN ('open', 'snoozed') AND t.kind != 'system'
+              AND e.app_id = ? AND lower(trim(e.window_title)) = lower(trim(?))
+              AND coalesce(e.url, '') = coalesce(?, '') AND e.timestamp_start <= ?
+              AND t.created_at >= ? AND t.updated_at <= ?
+            ORDER BY t.updated_at DESC LIMIT 12;
+            """,
+            [.text(event.appId), .text(event.windowTitle), .text(event.url), .double(event.timestampStart),
+             .double(since), .double(event.timestampEnd)]
+        ) { stmt in
+            guard let id = columnText(stmt, 0), let title = columnText(stmt, 1) else { return nil }
+            return LLMAnalysis.Existing(id: id, title: title)
+        }
+    }
+
+    func applyModelResult(_ result: LLMAnalysis.Result, to event: ScanEvent,
+                          existing: [LLMAnalysis.Existing]) -> (created: Int, closed: Int)? {
+        guard exec("BEGIN IMMEDIATE;") else { return nil }
+        var committed = false
+        defer { if !committed { exec("ROLLBACK;") } }
+        guard capture(id: event.id) != nil else { return nil }
+        let existingIDs = Set(existing.map(\.id))
+        let latestText = OpenLoopDetector.clip(event.ocrText ?? "", Int.max).lowercased()
+        var closed = 0
+        var added = 0
+        for closure in result.closures.prefix(12) where existingIDs.contains(closure.id) {
+            let evidence = OpenLoopDetector.clip(closure.evidence, Int.max).lowercased()
+            guard evidence.count >= 10, latestText.contains(evidence) else { continue }
+            guard run("""
+                UPDATE open_tasks SET status = 'dismissed', updated_at = ?
+                WHERE id = ? AND status IN ('open', 'snoozed') AND updated_at <= ?;
+                """, [.double(event.timestampEnd), .text(closure.id), .double(event.timestampEnd)])
+            else { return nil }
+            closed += Int(sqlite3_changes(db))
+        }
+        for task in result.tasks.prefix(5) {
+            let title = OpenLoopDetector.clip(task.title, 160)
+            guard title.count >= 4, let owner = task.owner, ["me", "them"].contains(owner) else { continue }
+            let kind = owner == "them" ? "waiting" : (task.kind == "unanswered" ? "unanswered" : "commitment")
+            let person = task.counterparty.map { OpenLoopDetector.clip($0, 80) }
+            let key = "llm|\(kind)|\(OpenLoopDetector.normalizeKey(title, max: 70))|\(OpenLoopDetector.normalizeKey(person ?? "", max: 30))"
+            let relatedID = task.existing_task_id.flatMap { existingIDs.contains($0) ? $0 : nil }
+            let id = relatedID ?? OpenLoopDetector.taskId(forKey: key)
+            let values: [Value] = [
+                .text(title), .text(task.context_snippet.map { OpenLoopDetector.clip($0, 200) }),
+                .text(person), .text(owner), .text(task.due_hint.map { OpenLoopDetector.clip($0, 60) }),
+                .text(task.suggested_reply.map { OpenLoopDetector.clip($0, 280) }),
+            ]
+            if relatedID != nil {
+                guard run("""
+                    UPDATE open_tasks SET title = ?, context_snippet = coalesce(?, context_snippet),
+                      counterparty = ?, owner = ?, due_hint = ?, suggested_reply = ?, extractor = 'llm',
+                      updated_at = max(updated_at, ?)
+                    WHERE id = ? AND status IN ('open', 'snoozed') AND updated_at <= ?;
+                    """, values + [.double(event.timestampEnd), .text(id), .double(event.timestampEnd)])
+                else { return nil }
+            } else {
+                guard run("""
+                    INSERT INTO open_tasks (title, context_snippet, counterparty, owner, due_hint, suggested_reply,
+                      id, event_id, source, app_id, kind, staleness_hours, status, created_at, updated_at, extractor)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'open', ?, ?, 'llm')
+                    ON CONFLICT(id) DO NOTHING;
+                    """, values + [.text(id), .text(event.id), .text(event.source), .text(event.appId), .text(kind),
+                                   .double(event.timestampStart), .double(event.timestampEnd)])
+                else { return nil }
+                added += Int(sqlite3_changes(db))
+            }
+        }
+        guard exec("COMMIT;") else { return nil }
+        committed = true
+        return (added, closed)
     }
 
     // MARK: - Search

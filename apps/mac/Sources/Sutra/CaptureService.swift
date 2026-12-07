@@ -10,7 +10,7 @@ enum CaptureResult {
     case skipped(String?)
     /// The screen is the same as the last stored capture, which is still up.
     case unchanged(eventId: String, at: Double)
-    case captured(MemoryEventRecord)
+    case captured(MemoryEventRecord, ocrFailed: Bool, screenshotFailed: Bool)
     case failed(String)
 }
 
@@ -48,7 +48,7 @@ final class CaptureService {
 
     func start(
         settings: @escaping @MainActor () -> CaptureSettings,
-        onResult: @escaping @MainActor (CaptureResult) -> Void
+        onResult: @escaping @MainActor (CaptureResult) -> Bool
     ) {
         stop()
         let ocr = self.ocr
@@ -57,8 +57,14 @@ final class CaptureService {
             while !Task.isCancelled {
                 let config = await settings()
                 let result = await CaptureService.captureOnce(config: config, state: state, ocr: ocr)
+                let accepted = await MainActor.run {
+                    !Task.isCancelled && onResult(result)
+                }
+                if !accepted, case .captured(let event, _, _) = result {
+                    if let path = event.screenshotPath { try? FileManager.default.removeItem(atPath: path) }
+                    state.lastEventId = nil
+                }
                 if Task.isCancelled { break }
-                await onResult(result)
                 let pause = max(1.5, config.interval)
                 try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
             }
@@ -103,7 +109,8 @@ final class CaptureService {
                 }
             }
 
-            let text = ocr.recognize(image)
+            let text = try? ocr.recognize(image)
+            let screenshot = config.keepScreenshots ? saveJPEG(image, at: now) : nil
             let id = UUID().uuidString
             let event = MemoryEventRecord(
                 id: id,
@@ -115,16 +122,17 @@ final class CaptureService {
                 url: context.url,
                 ocrText: text,
                 tags: context.url != nil ? ["browser"] : [],
-                screenshotPath: config.keepScreenshots ? saveJPEG(image, at: now) : nil,
+                screenshotPath: screenshot,
                 perceptualHash: hash
             )
             state.lastHash = hash
             state.lastContextKey = context.key
             state.lastEventId = id
             state.lastStoredAt = now
-            return .captured(event)
+            return .captured(event, ocrFailed: text == nil, screenshotFailed: config.keepScreenshots && screenshot == nil)
         } catch {
-            return .failed(error.localizedDescription)
+            let failure = error as NSError
+            return .failed("Screen capture failed (\(failure.domain) \(failure.code))")
         }
     }
 

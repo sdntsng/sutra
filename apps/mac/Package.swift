@@ -22,6 +22,7 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedLibrary("sqlite3")
             ]
-        )
+        ),
+        .testTarget(name: "SutraTests", dependencies: ["Sutra"])
     ]
 )

@@ -63,6 +63,12 @@ cd apps/mac
 
 Click the brain icon in the menu bar, open **Permissions**, and grant **Screen Recording**. macOS may ask you to quit and reopen the app. Accessibility and Automation are optional and only improve window titles and browser URLs.
 
+**Inspect captures.** Open **Activity → Captures** to browse saved screens, read the recognized text, and check whether the built-in rules match. Inbox tasks link to their source capture. **Open data folder** reveals `memory.db` and `screenshots/` in Finder. The default folder is `~/Library/Application Support/Sutra`.
+
+**Troubleshoot.** **Activity → Diagnostics** shows capture interruptions, OCR errors, and rule and model scan outcomes. You can copy the bounded local log. It omits screen text, window titles, URLs, and credentials.
+
+**Connect a model.** In onboarding or **Settings → Providers & AI**, choose Ollama, an API-key provider, or **OpenRouter (browser sign-in)**. OpenRouter's browser flow returns a one-time code and Sutra stores the resulting key in macOS Keychain. **Test connection** sends a sample prompt. Turn on **Allow remote analysis of recent screen text** to let a remote provider analyze captures. Choose **Refresh** in Inbox for an immediate pass. The Mac Search tab uses keyword search. Optional semantic embeddings are used by MCP.
+
 ### 3. Connect an MCP client
 
 Build the server once (`npm install && npm run build` in the repo root), then point your client at it.

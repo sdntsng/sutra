@@ -4,10 +4,12 @@ import SwiftUI
 struct PopoverRootView: View {
     @EnvironmentObject private var appState: AppState
     @State private var tab: Tab = .tasks
+    @State private var selectedCapture: String?
 
     enum Tab: String, CaseIterable {
         case tasks = "Inbox"
         case search = "Search"
+        case activity = "Activity"
         case settings = "Settings"
         case permissions = "Permissions"
     }
@@ -31,9 +33,14 @@ struct PopoverRootView: View {
                 Group {
                     switch tab {
                     case .tasks:
-                        OpenTasksView()
+                        OpenTasksView { id in
+                            selectedCapture = id
+                            tab = .activity
+                        }
                     case .search:
                         SearchView()
+                    case .activity:
+                        ActivityView(selectedCapture: $selectedCapture)
                     case .settings:
                         SettingsView()
                     case .permissions:
@@ -70,6 +77,7 @@ struct PopoverRootView: View {
                 Image(systemName: appState.isCapturePaused ? "play.fill" : "pause.fill")
             }
             .buttonStyle(.borderless)
+            .disabled(appState.openRouterAuthorizing)
             .help(appState.isCapturePaused ? "Resume capture" : "Pause capture")
 
             Menu {
@@ -103,6 +111,7 @@ struct PopoverRootView: View {
 
 struct OpenTasksView: View {
     @EnvironmentObject private var appState: AppState
+    let showCapture: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -112,13 +121,20 @@ struct OpenTasksView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Refresh") {
-                    appState.refreshOpenTasks()
+                    appState.refreshOpenTasks(forceModel: true)
                 }
                 .font(.system(size: 11))
                 .buttonStyle(.borderless)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 6)
+            if let note = appState.modelNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
 
             if appState.openTasks.isEmpty {
                 EmptyStateView(
@@ -129,7 +145,7 @@ struct OpenTasksView: View {
             } else {
                 List {
                     ForEach(appState.openTasks) { task in
-                        OpenTaskRowView(task: task)
+                        OpenTaskRowView(task: task, showCapture: showCapture)
                     }
                 }
                 .listStyle(.plain)
@@ -165,6 +181,7 @@ struct EmptyStateView: View {
 struct OpenTaskRowView: View {
     @EnvironmentObject private var appState: AppState
     let task: OpenTaskRow
+    let showCapture: (String) -> Void
 
     private var age: String {
         let hours = task.stalenessHours
@@ -203,6 +220,11 @@ struct OpenTaskRowView: View {
                 Text(age)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                if task.kind != "system" {
+                    Text(task.extractor == "llm" ? "Model" : "Rules")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
             if let snippet = task.contextSnippet, !snippet.isEmpty {
                 Text(snippet)
@@ -214,6 +236,9 @@ struct OpenTaskRowView: View {
                 HStack(spacing: 12) {
                     Button("Done") { appState.dismissTask(task.id) }
                     Button("Snooze 24h") { appState.snoozeTask(task.id, hours: 24) }
+                    if let id = task.eventID {
+                        Button("View capture") { showCapture(id) }
+                    }
                     if let reply = task.suggestedReply, !reply.isEmpty {
                         Button("Copy reply") {
                             NSPasteboard.general.clearContents()
@@ -252,7 +277,7 @@ struct SearchView: View {
                     title: searched ? "Nothing found" : "Search your memory",
                     detail: searched
                         ? "Try fewer or different words. Search matches text that was on screen, window titles and URLs."
-                        : "Type a few words and press Return. Everything stays on this Mac."
+                        : "Type a few words and press Return."
                 )
             } else {
                 List {
@@ -439,37 +464,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Picker("Open-loop LLM", selection: Binding(
-                    get: { appState.providerConfig.llm.provider },
-                    set: { next in
-                        appState.providerConfig.llm.provider = next
-                        appState.providerConfig.llm.baseUrl = next.defaultBaseUrl
-                        appState.providerConfig.llm.model = next.defaultModel
-                    }
-                )) {
-                    ForEach(LlmProviderKind.allCases) { p in
-                        Text(p.label).tag(p)
-                    }
-                }
-                if appState.providerConfig.llm.provider != .none {
-                    TextField(
-                        "LLM model",
-                        text: Binding(
-                            get: { appState.providerConfig.llm.model ?? appState.providerConfig.llm.provider.defaultModel },
-                            set: { appState.providerConfig.llm.model = $0 }
-                        )
-                    )
-                    if appState.providerConfig.llm.provider.needsApiKey || appState.providerConfig.llm.provider == .openaiCompatible {
-                        SecureField(
-                            "LLM API key",
-                            text: Binding(
-                                get: { appState.providerConfig.llm.apiKey ?? "" },
-                                set: { appState.providerConfig.llm.apiKey = $0.isEmpty ? nil : $0 }
-                            )
-                        )
-                    }
-                }
-
+                LLMProviderControls()
                 Picker("Embeddings", selection: Binding(
                     get: { appState.providerConfig.embedding.provider },
                     set: { next in
@@ -569,7 +564,7 @@ struct PermissionsView: View {
                 onSecondary: refresh
             )
             Spacer()
-            Text("Sutra keeps everything in Application Support on this Mac. It makes no network requests of its own. The microphone is not used.")
+            Text("Captures are stored in Application Support. Optional providers can receive text when enabled. Sutra does not use the microphone.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
