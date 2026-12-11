@@ -1,7 +1,7 @@
 {
-  "name": "@sutrana/memory",
-  "version": "0.1.0",
-  "description": "Local SQLite memory engine for Sutrana",
+  "name": "sutra-memory",
+  "version": "0.2.0",
+  "description": "Local SQLite + FTS5 memory engine behind Sutra: search, timeline, open loops, optional Ollama embeddings",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -14,15 +14,46 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node dist/smoke.test.js"
+    "test": "npm run build && node --test dist/*.test.js",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "better-sqlite3": "^11.9.1"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.14.1",
     "typescript": "^5.8.3"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sdntsng/sutra.git",
+    "directory": "packages/memory"
+  },
+  "keywords": [
+    "sutra",
+    "ambient-memory",
+    "sqlite",
+    "fts5",
+    "local-first",
+    "screen-memory",
+    "ollama"
+  ],
+  "author": "Siddhant Singh",
+  "homepage": "https://github.com/sdntsng/sutra#readme",
+  "bugs": {
+    "url": "https://github.com/sdntsng/sutra/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

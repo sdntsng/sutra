@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -6,6 +7,7 @@ final class StatusBarController: NSObject {
     private let appState: AppState
     private var statusItem: NSStatusItem
     private var popover: NSPopover
+    private var pausedObserver: AnyCancellable?
 
     init(appState: AppState) {
         self.appState = appState
@@ -14,15 +16,21 @@ final class StatusBarController: NSObject {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "Sutrana")
+            button.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "Sutra")
             button.image?.isTemplate = true
             button.action = #selector(togglePopover)
             button.target = self
         }
 
+        // The menu bar should say at a glance whether the screen is being read.
+        pausedObserver = appState.$isCapturePaused.sink { [weak self] paused in
+            self?.statusItem.button?.appearsDisabled = paused
+            self?.statusItem.button?.toolTip = paused ? "Sutra (capture paused)" : "Sutra (capturing)"
+        }
+
         let root = PopoverRootView()
             .environmentObject(appState)
-        popover.contentSize = NSSize(width: 380, height: 520)
+        popover.contentSize = NSSize(width: 400, height: 540)
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: root)
     }

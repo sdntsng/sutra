@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-struct SutranaMain {
+struct SutraMain {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -21,6 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.memory.migrate()
         statusController = StatusBarController(appState: appState)
         appState.bootstrap()
+    }
+
+    /// `sutra://event/<id>` links.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            AppState.shared.open(url: url)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

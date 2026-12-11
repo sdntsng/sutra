@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sutra — Local screen memory for Mac, searchable by Claude &amp; Cursor</title>
+  <meta name="description" content="A local-first Mac menu bar app that reads your screen with Apple on-device OCR into SQLite, with an MCP server so Claude, Cursor, or any MCP client can search it. No cloud, no account, MIT.">
+  <meta property="og:title" content="Sutra — Local screen memory for Mac">
+  <meta property="og:description" content="On-device Apple Vision OCR into one local SQLite file, exposed to Claude and Cursor over MCP. No cloud, no account, MIT.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usesutra.app">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --surface: #14161b;
+      --surface-2: #1b1e25;
+      --border: #262a34;
+      --text: #eef0f4;
+      --muted: #9aa3b2;
+      --accent: #7dd3fc;
+      --accent-strong: #38bdf8;
+      --green: #4ade80;
+      --amber: #fbbf24;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 24px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 1.05rem;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 12px rgba(74, 222, 128, 0.55);
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.92rem;
+    }
+    nav a { color: var(--muted); }
+    nav a:hover { color: var(--text); text-decoration: none; }
+    .hero {
+      padding: 68px 0 44px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-bottom: 20px;
+    }
+    .pill b { color: var(--text); font-weight: 500; }
+    h1 {
+      font-size: clamp(2.1rem, 4.5vw, 3.2rem);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      margin: 0 0 18px;
+      max-width: 760px;
+    }
+    .lead {
+      font-size: 1.12rem;
+      color: var(--muted);
+      max-width: 660px;
+      margin: 0 0 28px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--text);
+      color: var(--bg);
+    }
+    .btn-primary:hover { background: #dce2ec; text-decoration: none; }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { background: var(--surface-2); text-decoration: none; }
+    .meta-note {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .demo-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 16px;
+      margin: 40px 0 20px;
+    }
+    @media (max-width: 760px) {
+      .demo-grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .status-live {
+      color: var(--green);
+      font-weight: 600;
+    }
+    .task-item {
+      padding: 10px 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 10px;
+      font-size: 0.88rem;
+    }
+    .task-item:last-child { margin-bottom: 0; }
+    .task-tag {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--amber);
+      margin-bottom: 3px;
+    }
+    .chat-q {
+      background: var(--surface-2);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.9rem;
+      margin-bottom: 12px;
+    }
+    .chat-tool {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    .chat-a {
+      font-size: 0.9rem;
+      color: #d6dbe5;
+    }
+    .chat-a ul { margin: 8px 0 0; padding-left: 18px; }
+    .chat-a li { margin-bottom: 6px; }
+    .code-box {
+      background: #090a0d;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 0.86rem;
+      overflow-x: auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .code-box pre { margin: 0; white-space: pre; }
+    .copy-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { border-color: var(--accent); }
+    section {
+      padding: 44px 0;
+      border-top: 1px solid var(--border);
+    }
+    h2 {
+      font-size: 1.45rem;
+      letter-spacing: -0.02em;
+      margin: 0 0 18px;
+    }
+    .cols-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .cols-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    @media (max-width: 720px) {
+      .cols-3, .cols-2 { grid-template-columns: 1fr; }
+    }
+    .step-num {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .tool-name {
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+    .privacy-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 720px) {
+      .privacy-list { grid-template-columns: 1fr; }
+    }
+    .privacy-list li {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .privacy-list strong { color: var(--text); }
+    footer {
+      padding: 32px 0 48px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Sutra</span>
+      </div>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="#tools">MCP tools</a>
+        <a href="#privacy">Privacy</a>
+        <a href="https://github.com/sdntsng/sutra">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div class="pill"><b>v0.2</b> · macOS 14+ (Apple Silicon) · MIT · No cloud</div>
+        <h1>Local screen memory for your Mac that Claude and Cursor can search.</h1>
+        <p class="lead">
+          Sutra is a menu bar app that runs Apple's on-device OCR into one local SQLite file,
+          paired with an MCP server so your AI tools can recall what you read, how you spent your day,
+          and what you promised to send.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/sdntsng/sutra/releases/latest">Download Sutra.zip</a>
+          <a class="btn btn-secondary" href="https://github.com/sdntsng/sutra">View on GitHub</a>
+        </div>
+        <div class="meta-note">
+          Ad-hoc signed for now (one <code>xattr</code> command on first launch). Try the MCP server on macOS or Linux in 30 seconds with built-in demo data.
+        </div>
+
+        <!-- Replace this preview grid with the 45-second demo video / GIF once recorded on Mac -->
+        <div class="demo-grid">
+          <div class="card">
+            <div class="card-header">
+              <span>Sutra menu bar · Inbox</span>
+              <span class="status-live">● Capturing</span>
+            </div>
+            <div class="task-item">
+              <div class="task-tag">commitment</div>
+              <div>Follow up: "I'll send the pricing deck by Friday"</div>
+            </div>
+            <div class="task-item">
+              <div class="task-tag">unanswered</div>
+              <div>Possible unanswered ask: #launch-planning — Slack</div>
+            </div>
+            <div class="task-item">
+              <div class="task-tag">meeting</div>
+              <div>Meeting follow-up: Weekly sync</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span>Claude Desktop · MCP</span>
+              <span>local SQLite</span>
+            </div>
+            <div class="chat-q">What did I tell people I'd send this week?</div>
+            <div class="chat-tool">→ sutra.list_open_tasks({ kind: "commitment" })</div>
+            <div class="chat-a">
+              You made 2 commitments on screen this week:
+              <ul>
+                <li><strong>Pricing deck</strong> — Slack <code>#launch-planning</code>, yesterday 10:31 ("I'll send the pricing deck by Friday").</li>
+                <li><strong>Updated Q4 numbers</strong> — Gmail thread with Priya, Mon 16:12.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <section id="quickstart">
+        <h2>Try it in 30 seconds (no Mac app required)</h2>
+        <p style="color: var(--muted); margin: 0 0 14px; font-size: 0.94rem;">
+          Seed two days of synthetic screen history and connect Claude Code, Claude Desktop, or Cursor.
+        </p>
+        <div class="code-box">
+          <pre id="cmd-demo">export SUTRA_DATA_DIR=/tmp/sutra-demo
+npx -y sutra-mcp seed-demo
+npx -y sutra-mcp search "pricing deck"</pre>
+          <button class="copy-btn" data-copy="cmd-demo">Copy</button>
+        </div>
+        <p style="color: var(--muted); margin: 14px 0 8px; font-size: 0.9rem;">Connect to Claude Code:</p>
+        <div class="code-box">
+          <pre id="cmd-claude">claude mcp add sutra -- npx -y sutra-mcp</pre>
+          <button class="copy-btn" data-copy="cmd-claude">Copy</button>
+        </div>
+      </section>
+
+      <section id="how">
+        <h2>How it works</h2>
+        <div class="cols-3">
+          <div class="card">
+            <div class="step-num">01 / CAPTURE</div>
+            <h3>On-device OCR</h3>
+            <p>Every few seconds, ScreenCaptureKit captures your focused display and Apple Vision extracts text locally. Unchanged screens extend the prior capture to measure time per app.</p>
+          </div>
+          <div class="card">
+            <div class="step-num">02 / INDEX &amp; MEMORY</div>
+            <h3>Local SQLite — or plug in Brainy</h3>
+            <p>Runs 100% locally in SQLite + FTS5 by default. Onboarding also lets you connect <strong>Brainy (local)</strong>, Mem0, Supermemory, Zep, Ollama, or your own LLM &amp; embedding keys.</p>
+          </div>
+          <div class="card">
+            <div class="step-num">03 / RECALL</div>
+            <h3>MCP server on stdio</h3>
+            <p>Claude, Cursor, Windsurf, or Codex CLI query the same SQLite file directly over stdio. Flip one switch in the menu bar to cut off all MCP reads live.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tools">
+        <h2>Nine MCP tools &amp; pluggable providers</h2>
+        <div class="cols-2">
+          <div class="card">
+            <div class="tool-name">search_memory</div>
+            <p>Plain-language search with local time windows (<code>today</code>, <code>last 3 hours</code>, date ranges) and app filters.</p>
+          </div>
+          <div class="card">
+            <div class="tool-name">get_timeline</div>
+            <p>Hourly or daily timeline in your local timezone with estimated minutes per app.</p>
+          </div>
+          <div class="card">
+            <div class="tool-name">list_open_tasks &amp; update_open_task</div>
+            <p>Rule-based inbox of promises you typed, unanswered asks, and meeting follow-ups — dismiss, snooze, or reopen.</p>
+          </div>
+          <div class="card">
+            <div class="tool-name">get_event</div>
+            <p>Read the full OCR text of a specific capture, optionally with its saved screenshot.</p>
+          </div>
+          <div class="card">
+            <div class="tool-name">list_day_summaries</div>
+            <p>Compact per-day rollups of top apps and activity.</p>
+          </div>
+          <div class="card">
+            <div class="tool-name">embed_recent_memory, sync_memory &amp; memory_status</div>
+            <p>Optional Ollama/BYO semantic indexing, LLM task extraction &amp; auto-closure, Brainy local sync, and capture diagnostics.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="privacy">
+        <h2>Privacy by architecture, with honest caveats</h2>
+        <ul class="privacy-list">
+          <li><strong>Zero network requests of its own.</strong> No cloud, no account, no telemetry. The only optional network call is to Ollama on <code>127.0.0.1</code>.</li>
+          <li><strong>Password managers cut out of the frame.</strong> Excluded at capture time even when sitting behind another window. Add any app to the private list.</li>
+          <li><strong>Live MCP kill switch.</strong> Turn off "Let MCP clients read memory" in Settings and every MCP tool returns nothing immediately.</li>
+          <li><strong>Pause &amp; Forget.</strong> Auto-pauses on screen lock or 5 min idle, skips Chrome/Brave incognito, and wipes the last 15m, 1h, day, or everything in one click.</li>
+          <li><strong>Honest caveat #1 — your MCP client is the exit.</strong> Whatever a tool returns goes to your connected client (Claude, Cursor) and its model provider.</li>
+          <li><strong>Honest caveat #2 — disk encryption.</strong> SQLite is stored unencrypted on disk; rely on macOS FileVault. Private-window detection is not available for Safari, Arc, or Firefox.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <div>Sutra · MIT License · Built by <a href="https://github.com/sdntsng">Siddhant Singh</a></div>
+      <div>
+        <a href="https://github.com/sdntsng/sutra">GitHub</a> ·
+        <a href="https://github.com/sdntsng/sutra/blob/main/CHANGELOG.md">Changelog</a> ·
+        <a href="https://github.com/sdntsng/sutra/blob/main/SECURITY.md">Security</a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const el = document.getElementById(btn.dataset.copy);
+        if (!el) return;
+        try {
+          await navigator.clipboard.writeText(el.textContent.trim());
+          const prev = btn.textContent;
+          btn.textContent = "Copied";
+          setTimeout(() => (btn.textContent = prev), 1400);
+        } catch {}
+      });
+    });
+  </script>
+</body>
+</html>

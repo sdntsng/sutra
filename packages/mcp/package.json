@@ -1,24 +1,61 @@
 {
-  "name": "@sutrana/mcp",
-  "version": "0.1.0",
-  "description": "MCP server exposing Sutrana memory tools",
+  "name": "sutra-mcp",
+  "version": "0.2.0",
+  "description": "MCP server for Sutra: search what you saw on your Mac, get an activity timeline, and list open loops. Local-first.",
   "type": "module",
   "bin": {
-    "sutrana-mcp": "./dist/index.js"
+    "sutra-mcp": "./dist/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/*.test.js",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
-    "@sutrana/memory": "0.1.0",
-    "zod": "^3.24.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "sutra-memory": "0.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.14.1",
     "typescript": "^5.8.3"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "mcpName": "io.github.sdntsng/sutra",
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "README.md",
+    "server.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sdntsng/sutra.git",
+    "directory": "packages/mcp"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "modelcontextprotocol",
+    "sutra",
+    "ambient-memory",
+    "screen-memory",
+    "local-first",
+    "macos",
+    "claude",
+    "cursor"
+  ],
+  "author": "Siddhant Singh",
+  "homepage": "https://github.com/sdntsng/sutra#readme",
+  "bugs": {
+    "url": "https://github.com/sdntsng/sutra/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

@@ -6,33 +6,51 @@ on:
   pull_request:
     branches: [main, dev]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   node:
-    name: Node memory + MCP
-    runs-on: ubuntu-latest
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        node: ["22", "24"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - run: npm ci
-      - run: npm run build
       - run: npm run typecheck
-      - run: npm test -w @sutrana/memory
+      - run: npm test
 
   mac:
-    name: Mac Swift package
+    name: Mac app
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Swift build
+      - name: Run Swift tests
         working-directory: apps/mac
-        run: swift build -c release
+        run: swift test
+
+      - name: Build Sutra.app
+        working-directory: apps/mac
+        run: ./Scripts/build-app.sh --zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Sutra-app
+          path: apps/mac/Sutra.zip
+          if-no-files-found: error
+          retention-days: 14
