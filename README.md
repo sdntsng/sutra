@@ -24,7 +24,7 @@ Once an MCP client is connected:
 | **Memory engine** (`packages/memory`) | SQLite + FTS5. Search, timeline with time per app, open-loop detection (built-in rules + optional Ollama/BYO LLM extractor & auto-closure), day summaries, multi-provider embeddings, and pluggable memory providers (Brainy local, Mem0, Supermemory, Zep, custom HTTP). |
 | **MCP server** (`packages/mcp`) | Nine tools over stdio, plus a CLI with interactive onboarding (`sutra-mcp setup`). |
 
-Everything lives in `~/Library/Application Support/Sutra/`. Sutra makes no network requests of its own. The only optional one is to an Ollama server on localhost.
+The Mac app stores its capture history in `~/Library/Application Support/Sutra/` by default. Capture, search, and rules run locally. Optional remote providers receive text when you use them.
 
 ## Quick start
 

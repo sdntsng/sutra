@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sutra — Local screen memory for Mac, searchable by Claude &amp; Cursor</title>
-  <meta name="description" content="A local-first Mac menu bar app that reads your screen with Apple on-device OCR into SQLite, with an MCP server so Claude, Cursor, or any MCP client can search it. No cloud, no account, MIT.">
-  <meta property="og:title" content="Sutra — Local screen memory for Mac">
-  <meta property="og:description" content="On-device Apple Vision OCR into one local SQLite file, exposed to Claude and Cursor over MCP. No cloud, no account, MIT.">
+  <title>Sutra | Search what you saw and track follow-ups on Mac</title>
+  <meta name="description" content="A free, open-source Mac beta that makes screen text searchable and links follow-ups back to the capture. Local storage by default.">
+  <meta property="og:title" content="Sutra | Search what you saw on Mac">
+  <meta property="og:description" content="Search screen text and see the capture behind a follow-up. A free, open-source beta for Apple Silicon Macs.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://usesutra.app">
   <meta name="twitter:card" content="summary_large_image">
@@ -316,20 +316,21 @@
 
     <main>
       <div class="hero">
-        <div class="pill"><b>v0.2</b> · macOS 14+ (Apple Silicon) · MIT · No cloud</div>
-        <h1>Local screen memory for your Mac that Claude and Cursor can search.</h1>
+        <div class="pill"><b>Public beta</b> · macOS 14+ · Apple Silicon · Free and open source</div>
+        <h1>Search what you saw and track follow-ups on Mac.</h1>
         <p class="lead">
-          Sutra is a menu bar app that runs Apple's on-device OCR into one local SQLite file,
-          paired with an MCP server so your AI tools can recall what you read, how you spent your day,
-          and what you promised to send.
+          Sutra reads screen text on your Mac and makes it searchable.
+          When it spots a follow-up, open the source capture and see what it read.
+          Start with local rules, or connect a model when you're ready.
         </p>
 
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/sdntsng/sutra/releases/latest">Download Sutra.zip</a>
+          <a class="btn btn-primary" href="https://github.com/sdntsng/sutra/releases/download/v0.2.0/Sutra.zip">Download for Mac</a>
+          <a class="btn btn-secondary" href="#install">Install guide</a>
           <a class="btn btn-secondary" href="https://github.com/sdntsng/sutra">View on GitHub</a>
         </div>
         <div class="meta-note">
-          Ad-hoc signed for now (one <code>xattr</code> command on first launch). Try the MCP server on macOS or Linux in 30 seconds with built-in demo data.
+          Free beta with no account required. The build uses an ad-hoc signature and is not notarized.
         </div>
 
         <!-- Replace this preview grid with the 45-second demo video / GIF once recorded on Mac -->
@@ -337,7 +338,7 @@
           <div class="card">
             <div class="card-header">
               <span>Sutra menu bar · Inbox</span>
-              <span class="status-live">● Capturing</span>
+              <span>Sample data</span>
             </div>
             <div class="task-item">
               <div class="task-tag">commitment</div>
@@ -356,7 +357,7 @@
           <div class="card">
             <div class="card-header">
               <span>Claude Desktop · MCP</span>
-              <span>local SQLite</span>
+              <span>Example query</span>
             </div>
             <div class="chat-q">What did I tell people I'd send this week?</div>
             <div class="chat-tool">→ sutra.list_open_tasks({ kind: "commitment" })</div>
@@ -371,20 +372,36 @@
         </div>
       </div>
 
+      <section id="install">
+        <h2>Install the Mac beta</h2>
+        <p>Unzip the download and move <code>Sutra.app</code> to Applications. If macOS blocks first launch, run these commands for the GitHub build:</p>
+        <div class="code-box">
+          <pre id="cmd-install">xattr -dr com.apple.quarantine /Applications/Sutra.app
+open /Applications/Sutra.app</pre>
+          <button class="copy-btn" data-copy="cmd-install">Copy</button>
+        </div>
+        <p>Open Sutra from the menu bar and grant Screen Recording. In <strong>Activity</strong>, open a recent capture to see the recognized text. You can also
+          <a href="https://github.com/sdntsng/sutra/releases/download/v0.2.0/Sutra.zip.sha256">check the download checksum</a>.</p>
+      </section>
+
       <section id="quickstart">
-        <h2>Try it in 30 seconds (no Mac app required)</h2>
+        <h2>Try MCP with sample data</h2>
         <p style="color: var(--muted); margin: 0 0 14px; font-size: 0.94rem;">
-          Seed two days of synthetic screen history and connect Claude Code, Claude Desktop, or Cursor.
+          Build the server with Node 22 or later on macOS or Linux. Then search sample screen history in a separate local folder.
         </p>
         <div class="code-box">
-          <pre id="cmd-demo">export SUTRA_DATA_DIR=/tmp/sutra-demo
-npx -y sutra-mcp seed-demo
-npx -y sutra-mcp search "pricing deck"</pre>
+          <pre id="cmd-demo">git clone --branch v0.2.0 https://github.com/sdntsng/sutra.git
+cd sutra
+npm ci
+npm run build
+export SUTRA_DATA_DIR="$(mktemp -d)"
+npm run demo
+npm run mcp -- search "pricing deck"</pre>
           <button class="copy-btn" data-copy="cmd-demo">Copy</button>
         </div>
         <p style="color: var(--muted); margin: 14px 0 8px; font-size: 0.9rem;">Connect to Claude Code:</p>
         <div class="code-box">
-          <pre id="cmd-claude">claude mcp add sutra -- npx -y sutra-mcp</pre>
+          <pre id="cmd-claude">claude mcp add sutra -- node "$PWD/packages/mcp/dist/index.js"</pre>
           <button class="copy-btn" data-copy="cmd-claude">Copy</button>
         </div>
       </section>
@@ -399,8 +416,8 @@ npx -y sutra-mcp search "pricing deck"</pre>
           </div>
           <div class="card">
             <div class="step-num">02 / INDEX &amp; MEMORY</div>
-            <h3>Local SQLite — or plug in Brainy</h3>
-            <p>Runs 100% locally in SQLite + FTS5 by default. Onboarding also lets you connect <strong>Brainy (local)</strong>, Mem0, Supermemory, Zep, Ollama, or your own LLM &amp; embedding keys.</p>
+            <h3>Local captures you can inspect</h3>
+            <p>SQLite stores the capture history. Activity shows saved screenshots, recognized text, and a local diagnostic log.</p>
           </div>
           <div class="card">
             <div class="step-num">03 / RECALL</div>
@@ -441,14 +458,14 @@ npx -y sutra-mcp search "pricing deck"</pre>
       </section>
 
       <section id="privacy">
-        <h2>Privacy by architecture, with honest caveats</h2>
+        <h2>Privacy and storage</h2>
         <ul class="privacy-list">
-          <li><strong>Zero network requests of its own.</strong> No cloud, no account, no telemetry. The only optional network call is to Ollama on <code>127.0.0.1</code>.</li>
+          <li><strong>Local by default.</strong> Capture, keyword search, and rules run on your Mac. Optional remote memory, model, and embedding providers can receive text when you use them.</li>
           <li><strong>Password managers cut out of the frame.</strong> Excluded at capture time even when sitting behind another window. Add any app to the private list.</li>
           <li><strong>Live MCP kill switch.</strong> Turn off "Let MCP clients read memory" in Settings and every MCP tool returns nothing immediately.</li>
           <li><strong>Pause &amp; Forget.</strong> Auto-pauses on screen lock or 5 min idle, skips Chrome/Brave incognito, and wipes the last 15m, 1h, day, or everything in one click.</li>
-          <li><strong>Honest caveat #1 — your MCP client is the exit.</strong> Whatever a tool returns goes to your connected client (Claude, Cursor) and its model provider.</li>
-          <li><strong>Honest caveat #2 — disk encryption.</strong> SQLite is stored unencrypted on disk; rely on macOS FileVault. Private-window detection is not available for Safari, Arc, or Firefox.</li>
+          <li><strong>MCP access is optional.</strong> Tool results go to the connected client, which may share them with its model provider.</li>
+          <li><strong>Storage and browser limits.</strong> The SQLite database is unencrypted. FileVault protects it at rest when enabled. Sutra can detect private windows in Chrome and Brave.</li>
         </ul>
       </section>
     </main>
