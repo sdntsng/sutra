@@ -9,6 +9,26 @@ Sutra reads the same local memory as the Mac app.
 
 Use the steps below to run from source or to connect from Claude Code.
 
+## Review with sample data
+
+Sutra's synthetic demo needs no account and no Screen Recording permission. From a built checkout, use a new temporary folder so the test never touches your actual capture history:
+
+```bash
+export SUTRA_DATA_DIR="$(mktemp -d)"
+npm run demo
+printf '%s\n' "$SUTRA_DATA_DIR"
+```
+
+Add `"env": { "SUTRA_DATA_DIR": "/the/printed/directory" }` alongside `args` in the manual Claude Desktop configuration below.
+
+Try these prompts against the demo:
+
+- What did I say I would send in the pricing deck conversation? This uses `search_memory`.
+- Which apps did I spend time in yesterday? This uses `get_timeline`.
+- What follow-ups are still open? This uses `list_open_tasks`.
+
+See [Privacy Policy](https://sdntsng.github.io/sutra/privacy.html) and [security reporting](../SECURITY.md).
+
 ## 1. Build the server
 
 ```bash

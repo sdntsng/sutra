@@ -31,7 +31,7 @@ const manifest = {
   display_name: "Sutra (Apple Silicon)",
   version,
   description: "Search your local Sutra capture history and list follow-ups on Apple Silicon Macs.",
-  author: { name: "Sutra", url: "https://sdntsng.github.io/sutra/" },
+  author: { name: "Siddhant Singh", url: "https://github.com/sdntsng" },
   homepage: "https://sdntsng.github.io/sutra/",
   repository: { type: "git", url: "https://github.com/sdntsng/sutra" },
   license: "MIT",

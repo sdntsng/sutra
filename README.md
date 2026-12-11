@@ -126,7 +126,7 @@ Out of the box, Sutra stays **100% local and rule-based** (SQLite + FTS5, regex 
 
 Sutra records your screen. Treat the data folder like a diary.
 
-- **Local only.** No account, no telemetry, no cloud. Text and screenshots stay in the data folder.
+- **Local by default.** No account or in-app telemetry. Optional providers and connected clients can receive data when you use them. See the [Sutra Privacy Policy](https://sdntsng.github.io/sutra/privacy.html).
 - **Your MCP client is the exit.** When Claude or Cursor calls a tool, the results go to that client and its model provider. Turn off "Let MCP clients read memory" in Settings and every tool returns nothing, even for clients already connected.
 - **Private apps are cut out of the frame**, including when they sit behind another window. Password managers are on the list by default. Add your own in Settings.
 - **Incognito windows** in Chrome and Brave are skipped. Safari, Arc and Firefox do not expose private mode, so pause capture or add them to the private list when you need to.
