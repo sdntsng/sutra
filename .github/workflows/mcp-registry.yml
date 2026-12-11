@@ -1,0 +1,95 @@
+name: Publish Mac extension to MCP Registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub release tag
+        required: true
+        default: v0.2.0
+
+concurrency:
+  group: mcp-registry-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          path: sutra-release
+      - uses: actions/checkout@v7
+        with:
+          path: sutra-publisher
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build and test the extension
+        working-directory: sutra-release
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test "$RELEASE_TAG" = "v$(node -p 'require("./packages/mcp/package.json").version')"
+          npm ci
+          npm run build
+          npm ci --omit=dev
+          bash ../sutra-publisher/packages/mcp/scripts/build-macos-bundle.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sutra-mcp-macos-arm64
+          path: sutra-release/sutra-mcp-macos-arm64.mcpb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: sutra-mcp-macos-arm64
+      - name: Upload verified extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          bundle=sutra-mcp-macos-arm64.mcpb
+          if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "$bundle"; then
+            gh release download "$RELEASE_TAG" --pattern "$bundle" --clobber
+          else
+            gh release upload "$RELEASE_TAG" "$bundle"
+          fi
+      - name: Register the Apple Silicon extension
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          bundle=sutra-mcp-macos-arm64.mcpb
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$bundle"
+          sha="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
+          entry="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.sdntsng%2Fsutra/versions/${RELEASE_TAG#v}"
+          if curl -fsS "$entry" -o existing-entry.json 2>/dev/null; then
+            jq -e --arg sha "$sha" --arg url "$url" +              '.server.packages[] | select(.fileSha256 == $sha and .identifier == $url)' existing-entry.json
+            exit
+          fi
+          jq --arg url "$url" --arg sha "$sha" +            '.packages = [{registryType: "mcpb", identifier: $url, fileSha256: $sha, transport: {type: "stdio"}}]' +            packages/mcp/server.json > registry-server.json
+          publisher_dir="$(mktemp -d)"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/v1.8.26"
+          archive=mcp-publisher_linux_amd64.tar.gz
+          (
+            cd "$publisher_dir"
+            curl -fsSLO "$base/$archive"
+            curl -fsSLO "$base/registry_1.8.26_checksums.txt"
+            grep " $archive$" registry_1.8.26_checksums.txt | sha256sum -c
+            tar -xzf "$archive"
+          )
+          "$publisher_dir/mcp-publisher" login github-oidc
+          "$publisher_dir/mcp-publisher" publish registry-server.json
