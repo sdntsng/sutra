@@ -1,0 +1,25 @@
+name: Mac beta feedback
+description: Report an install, capture, search, or follow-up problem in the Sutra beta.
+body:
+  - type: markdown
+    attributes:
+      value: Use sample text when you can. Keep real screenshots, chat messages, URLs with tokens, and API keys out of public issues.
+  - type: input
+    id: version
+    attributes:
+      label: Sutra version and macOS version
+      placeholder: 0.2.0, macOS 15.2
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps, expected result, and actual result
+      description: Include the step where the problem first appeared. For an Inbox issue, say whether you used built-in rules or an optional model.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics
+      description: Optional. Copy the relevant lines from Activity → Diagnostics and review them before posting.

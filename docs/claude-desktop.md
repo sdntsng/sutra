@@ -1,5 +1,14 @@
 # Claude Desktop and Claude Code
 
+## Install the extension on Apple Silicon
+
+Download [the Sutra extension](https://github.com/sdntsng/sutra/releases/download/v0.2.0/sutra-mcp-macos-arm64.mcpb).
+In Claude Desktop, open **Settings → Desktop app → Extensions → Advanced settings**,
+choose **Install Extension**, and select the downloaded file. It includes its own runtime.
+Sutra reads the same local memory as the Mac app.
+
+Use the steps below to run from source or to connect from Claude Code.
+
 ## 1. Build the server
 
 ```bash
