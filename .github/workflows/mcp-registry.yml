@@ -77,10 +77,10 @@ jobs:
           sha="$(sha256sum "$bundle" | cut -d ' ' -f 1)"
           entry="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.sdntsng%2Fsutra/versions/${RELEASE_TAG#v}"
           if curl -fsS "$entry" -o existing-entry.json 2>/dev/null; then
-            jq -e --arg sha "$sha" --arg url "$url" +              '.server.packages[] | select(.fileSha256 == $sha and .identifier == $url)' existing-entry.json
+            jq -e --arg sha "$sha" --arg url "$url" '.server.packages[] | select(.fileSha256 == $sha and .identifier == $url)' existing-entry.json
             exit
           fi
-          jq --arg url "$url" --arg sha "$sha" +            '.packages = [{registryType: "mcpb", identifier: $url, fileSha256: $sha, transport: {type: "stdio"}}]' +            packages/mcp/server.json > registry-server.json
+          jq --arg url "$url" --arg sha "$sha" '.packages = [{registryType: "mcpb", identifier: $url, fileSha256: $sha, transport: {type: "stdio"}}]' packages/mcp/server.json > registry-server.json
           publisher_dir="$(mktemp -d)"
           base="https://github.com/modelcontextprotocol/registry/releases/download/v1.8.26"
           archive=mcp-publisher_linux_amd64.tar.gz
